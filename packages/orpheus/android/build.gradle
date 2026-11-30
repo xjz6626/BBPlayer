@@ -1,10 +1,19 @@
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath("org.jetbrains.kotlin:kotlin-serialization:${kotlinVersion}")
+    }
+}
+
 plugins {
     id 'com.android.library'
     id 'expo-module-gradle-plugin'
 }
 
 apply plugin: 'kotlin-kapt'
-apply plugin: 'kotlinx-serialization'
+apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 apply plugin: 'kotlin-parcelize'
 
 import groovy.json.JsonSlurper
@@ -24,6 +33,22 @@ android {
     buildFeatures {
         aidl = true
     }
+    if (rootProject.ext.has("ndkVersion")) {
+        ndkVersion rootProject.ext.ndkVersion
+    }
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
     lintOptions {
         abortOnError false
     }
@@ -36,12 +61,14 @@ android {
 }
 
 dependencies {
+    implementation project(':bbplayer-native')
     implementation 'com.github.HChenX:SuperLyricApi:2.4'
     implementation "androidx.media3:media3-exoplayer:1.9.0"
     implementation "androidx.media3:media3-session:1.9.0"
+    // 进程内的 FFmpeg 音频解码器（Media3 官方没有发布预编译版本，用 Jellyfin 编译的）
+    implementation "org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1"
     implementation "androidx.media3:media3-transformer:1.9.0"
     implementation("androidx.media3:media3-exoplayer-dash:1.9.0")
-    implementation "net.jthink:jaudiotagger:3.0.1"
     implementation "com.squareup.retrofit2:retrofit:2.9.0"
     implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1"
     implementation "com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0"
@@ -52,4 +79,6 @@ dependencies {
     implementation "androidx.documentfile:documentfile:1.0.1"
     compileOnly "com.facebook.react:react-android"
     testImplementation "junit:junit:4.13.2"
+    // 运行时由 @sentry/react-native 提供，版本随它走
+    compileOnly project(':sentry_react-native')
 }

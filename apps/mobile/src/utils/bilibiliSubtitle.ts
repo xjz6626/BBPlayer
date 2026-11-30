@@ -5,15 +5,20 @@ import type {
 
 const languageRank = (language: string) => {
 	const normalized = language.toLowerCase()
+
 	if (normalized.startsWith('zh')) return 0
+
 	if (normalized.startsWith('ja') || normalized.startsWith('jp')) return 1
+
 	if (normalized.startsWith('en')) return 2
+
 	return 3
 }
 
 const subtitleRank = (subtitle: BilibiliSubtitleItem) => {
 	const sourceRank = subtitle.type === 0 ? 0 : 100
 	const translationRank = subtitle.ai_type === 1 ? 10 : 0
+
 	return sourceRank + translationRank + languageRank(subtitle.lan)
 }
 
@@ -27,6 +32,7 @@ export const selectBilibiliSubtitle = (
 	for (const subtitle of subtitles) {
 		if (!subtitle.subtitle_url) continue
 		const rank = subtitleRank(subtitle)
+
 		if (rank < selectedRank) {
 			selected = subtitle
 			selectedRank = rank
@@ -56,10 +62,12 @@ export const convertBilibiliSubtitleToSpl = (
 	for (const item of data.body ?? []) {
 		if (!Number.isFinite(item.from) || item.from < 0) continue
 		const content = item.content.replace(/\s+/g, ' ').trim()
+
 		if (!content) continue
 
 		const timestampMs = Math.round(item.from * 1000)
 		const linesAtTimestamp = groupedLines.get(timestampMs) ?? []
+
 		if (!linesAtTimestamp.includes(content)) {
 			linesAtTimestamp.push(content)
 			groupedLines.set(timestampMs, linesAtTimestamp)

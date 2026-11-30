@@ -3,6 +3,12 @@ package expo.modules.orpheus.bilibili
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+object BilibiliAudioQualityId {
+    const val LOW = 30216
+    const val STANDARD = 30232
+    const val HIGH = 30280
+}
+
 @Serializable
 data class BilibiliApiResponse<TData>(
     @SerialName("code") val code: Int,
@@ -23,7 +29,7 @@ data class BilibiliAudioStreamResponse(
 data class DurlItem(
     @SerialName("order") val order: Int,
     @SerialName("url") val url: String,
-    @SerialName("backup_url") val backupUrl: List<String>?
+    @SerialName("backup_url") val backupUrl: List<String>? = null
 )
 
 @Serializable
@@ -37,7 +43,9 @@ data class DashData(
 data class DashAudioItem(
     @SerialName("id") val id: Int,
     @SerialName("base_url") val baseUrl: String,
-    @SerialName("backup_url") val backupUrl: List<String>?
+    @SerialName("backup_url") val backupUrl: List<String>? = null,
+    @SerialName("codecs") val codecs: String? = null,
+    @SerialName("bandwidth") val bandwidth: Long? = null
 )
 
 @Serializable
@@ -55,7 +63,9 @@ data class FlacData(
 @Serializable
 data class VolumeData(
     @SerialName("measured_i") val measuredI: Double,
-    @SerialName("target_i") val targetI: Double
+    @SerialName("target_i") val targetI: Double,
+    // 真峰值（dBTP），用来限制能提升多少，避免削波
+    @SerialName("measured_tp") val measuredTp: Double? = null
 )
 
 @Serializable

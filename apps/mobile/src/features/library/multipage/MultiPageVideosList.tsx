@@ -1,13 +1,14 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { memo, useCallback, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { Text, useTheme } from 'react-native-paper'
+import { Button, Text, useTheme } from 'react-native-paper'
 
 import ThemedRefreshControl, {
 	ThemedRefreshIndicator,
 } from '@/components/theme/ThemedRefreshControl'
 import { DataFetchingError } from '@/features/library/shared/DataFetchingError'
 import TabDisable from '@/features/library/shared/TabDisabled'
+import { useLibraryGrid } from '@/features/library/shared/useLibraryGrid'
 import { MultiPageVideosListSkeleton } from '@/features/library/skeletons/LibraryTabSkeleton'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
@@ -28,11 +29,13 @@ const renderPlaylistItem = ({
 
 const MultiPageVideosListComponent = memo(() => {
 	const { colors } = useTheme()
+	const { columns } = useLibraryGrid()
 	const haveTrack = useCurrentTrack()
 	const [refreshing, setRefreshing] = useState(false)
 	const enable = useAppStore((state) => state.hasBilibiliCookie())
 
 	const { data: userInfo } = usePersonalInformation()
+
 	const {
 		data: playlists,
 		isPending: playlistsIsPending,
@@ -40,6 +43,9 @@ const MultiPageVideosListComponent = memo(() => {
 		isRefetching: playlistsIsRefetching,
 		refetch: refetchPlaylists,
 	} = useGetFavoritePlaylists(userInfo?.mid)
+
+	const mpFolder = playlists?.find((item) => item.title.startsWith('[mp]'))
+
 	const {
 		data: favoriteData,
 		isError: isFavoriteDataError,
@@ -48,9 +54,7 @@ const MultiPageVideosListComponent = memo(() => {
 		fetchNextPage,
 		refetch: refetchFavoriteData,
 		hasNextPage,
-	} = useInfiniteFavoriteList(
-		playlists?.find((item) => item.title.startsWith('[mp]'))?.id,
-	)
+	} = useInfiniteFavoriteList(mpFolder?.id)
 
 	const keyExtractor = useCallback(
 		(item: BilibiliFavoriteListContent) => item.bvid,
@@ -67,11 +71,11 @@ const MultiPageVideosListComponent = memo(() => {
 		return <TabDisable />
 	}
 
-	if (playlistsIsPending || isFavoriteDataPending) {
+	if (playlistsIsPending) {
 		return <MultiPageVideosListSkeleton />
 	}
 
-	if (playlistsIsError || isFavoriteDataError) {
+	if (playlistsIsError) {
 		return (
 			<DataFetchingError
 				text='加载失败'
@@ -80,7 +84,8 @@ const MultiPageVideosListComponent = memo(() => {
 		)
 	}
 
-	if (!playlists?.find((item) => item.title.startsWith('[mp]'))) {
+	// 要先于内容的加载状态判断：没有 [mp] 收藏夹时内容查询不会发出，会一直停在 pending
+	if (!mpFolder) {
 		return (
 			<View style={styles.noMpContainer}>
 				<Text
@@ -89,7 +94,30 @@ const MultiPageVideosListComponent = memo(() => {
 				>
 					未找到分&thinsp;P&thinsp;视频收藏夹，请先创建一个收藏夹，并以&thinsp;[mp]&thinsp;开头
 				</Text>
+				{/* 收藏夹列表有 5 分钟 staleTime，创建 [mp] 收藏夹后需要能手动刷新 */}
+				<Button
+					mode='contained-tonal'
+					onPress={() => refetchPlaylists()}
+					loading={playlistsIsRefetching}
+					disabled={playlistsIsRefetching}
+					style={styles.noMpButton}
+				>
+					刷新
+				</Button>
 			</View>
+		)
+	}
+
+	if (isFavoriteDataPending) {
+		return <MultiPageVideosListSkeleton />
+	}
+
+	if (isFavoriteDataError) {
+		return (
+			<DataFetchingError
+				text='加载失败'
+				onRetry={() => onRefresh()}
+			/>
 		)
 	}
 
@@ -108,6 +136,7 @@ const MultiPageVideosListComponent = memo(() => {
 				</Text>
 			</View>
 			<LegendList
+				numColumns={columns}
 				contentContainerStyle={{ paddingBottom: haveTrack ? 90 : 10 }}
 				showsVerticalScrollIndicator={false}
 				data={favoriteData.pages.flatMap((page) => page.medias ?? []) ?? []}
@@ -146,11 +175,13 @@ const styles = StyleSheet.create({
 		marginHorizontal: 16,
 	},
 	headerContainer: {
-		height: 48,
+		minHeight: 48,
 		marginBottom: 8,
 		flexDirection: 'row',
 		alignItems: 'center',
 		justifyContent: 'space-between',
+		flexWrap: 'wrap',
+		columnGap: 8,
 	},
 	headerTitle: {
 		fontWeight: 'bold',
@@ -162,6 +193,9 @@ const styles = StyleSheet.create({
 	},
 	noMpText: {
 		textAlign: 'center',
+	},
+	noMpButton: {
+		marginTop: 16,
 	},
 	emptyList: {
 		textAlign: 'center',

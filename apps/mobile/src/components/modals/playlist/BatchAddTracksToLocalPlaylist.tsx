@@ -44,10 +44,12 @@ const BatchAddTracksToLocalPlaylistModal = memo(
 	}) {
 		const { colors } = useTheme()
 		const modalClose = useModalStore((state) => state.close)
+
 		const close = useCallback(
 			() => modalClose('BatchAddTracksToLocalPlaylist'),
 			[modalClose],
 		)
+
 		const openModal = useModalStore((state) => state.open)
 
 		const {
@@ -56,6 +58,7 @@ const BatchAddTracksToLocalPlaylistModal = memo(
 			isError: isPlaylistsError,
 			refetch: refetchPlaylists,
 		} = usePlaylistLists()
+
 		const filteredPlaylists = useMemo(
 			() =>
 				allPlaylists?.filter(
@@ -126,7 +129,12 @@ const BatchAddTracksToLocalPlaylistModal = memo(
 						</Dialog.Content>
 						<Dialog.Actions>
 							<Button onPress={handleDismiss}>关闭</Button>
-							<Button onPress={handleRetry}>重试</Button>
+							<Button
+								testID='batch-add-retry'
+								onPress={handleRetry}
+							>
+								重试
+							</Button>
 						</Dialog.Actions>
 					</>
 				)
@@ -156,6 +164,7 @@ const BatchAddTracksToLocalPlaylistModal = memo(
 					</Dialog.Content>
 					<Dialog.Actions style={styles.actionsContainer}>
 						<Button
+							testID='batch-add-create-playlist'
 							onPress={() =>
 								openModal('CreatePlaylist', { redirectToNewPlaylist: false })
 							}
@@ -170,6 +179,7 @@ const BatchAddTracksToLocalPlaylistModal = memo(
 								取消
 							</Button>
 							<Button
+								testID='batch-add-confirm'
 								onPress={handleConfirm}
 								loading={isMutating}
 								disabled={isMutating || selectedPlaylistId == null}
@@ -200,7 +210,7 @@ const styles = StyleSheet.create({
 		textAlign: 'center',
 	},
 	listContainer: {
-		minHeight: 300,
+		height: 300,
 	},
 	emptyListContainer: {
 		flex: 1,

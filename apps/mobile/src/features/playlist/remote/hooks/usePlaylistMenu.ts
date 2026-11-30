@@ -58,8 +58,10 @@ export function usePlaylistMenu(
 				onPress: () => {
 					if (pathname.includes('multipage')) {
 						toast.info('你已经在这里了，没法更深入了！')
+
 						return
 					}
+
 					router.navigate({
 						pathname: '/playlist/remote/multipage/[bvid]',
 						params: { bvid: item.bilibiliMetadata.bvid },
@@ -72,8 +74,10 @@ export function usePlaylistMenu(
 				onPress: () => {
 					if (!personalInformation?.mid) {
 						toast.info('请先登录 B 站账号')
+
 						return
 					}
+
 					addToDefaultFavorite({
 						bvid: item.bilibiliMetadata.bvid,
 						userMid: personalInformation.mid,
@@ -93,8 +97,10 @@ export function usePlaylistMenu(
 				onPress: () => {
 					if (!item.artist?.remoteId) {
 						toast.error('未找到 up 主信息')
+
 						return
 					}
+
 					router.navigate({
 						pathname: '/playlist/remote/uploader/[mid]',
 						params: { mid: item.artist?.remoteId },

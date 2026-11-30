@@ -31,6 +31,7 @@ const SkinDownloadProgressModal = memo(function SkinDownloadProgressModal({
 
 		let cancelled = false
 		const abortController = new AbortController()
+
 		const handleError = (error: unknown) => {
 			if (cancelled) return
 			const message = error instanceof Error ? error.message : String(error)

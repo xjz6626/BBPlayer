@@ -1,44 +1,105 @@
-import type {
-	BottomTabBarProps,
-	NativeBottomTabNavigationEventMap,
-	NativeBottomTabNavigationOptions,
-} from '@bottom-tabs/react-navigation'
-import { createNativeBottomTabNavigator } from '@bottom-tabs/react-navigation'
-import Icon from '@react-native-vector-icons/material-design-icons'
+import MaterialIcon from '@react-native-vector-icons/material-design-icons'
 import Color from 'color'
-import { withLayoutContext } from 'expo-router'
-import type {
-	ParamListBase,
-	TabNavigationState,
-} from 'expo-router/react-navigation'
-import { useCallback, useMemo } from 'react'
+import { NativeTabs } from 'expo-router/native-tabs'
+import type { NativeTabTriggerProps } from 'expo-router/native-tabs'
+import { useContext } from 'react'
+import type { ImageSourcePropType } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import { useTheme } from 'react-native-paper'
+import type { MD3Theme } from 'react-native-paper'
 
 import SkinBottomTabBar from '@/components/navigation/SkinBottomTabBar'
 import { useBilibiliDynamicFeedUpdate } from '@/hooks/queries/bilibili/dynamic'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
+import { NativeTabRailWidthContext } from '@/hooks/ui/useResponsiveLayout'
 
-const BottomTabNavigator = createNativeBottomTabNavigator().Navigator
+const searchIcon = MaterialIcon.getImageSourceSync('magnify', 24)
+const libraryIcon = MaterialIcon.getImageSourceSync('bookshelf', 24)
+const dynamicIcon = MaterialIcon.getImageSourceSync('account-group-outline', 24)
+const profileIcon = MaterialIcon.getImageSourceSync('account', 24)
 
-const Tabs = withLayoutContext<
-	NativeBottomTabNavigationOptions,
-	typeof BottomTabNavigator,
-	TabNavigationState<ParamListBase>,
-	NativeBottomTabNavigationEventMap
->(BottomTabNavigator)
+type SkinIcon = { default: string | null; selected: string | null }
 
-interface nonNullableIcon {
-	uri: string
-	scale: number
+function originalAndroidIcons(
+	icon: SkinIcon | undefined,
+	colors: MD3Theme['colors'],
+): NativeTabTriggerProps['unstable_nativeProps'] {
+	if (!icon?.default || !icon.selected) return undefined
+
+	return {
+		android: {
+			// Theme artwork needs a larger canvas than Material's default 24dp icons.
+			standardAppearance: {
+				tabBarItemIconSize: 50,
+				// Fit the artwork into the standard 80dp bar by reducing vertical padding.
+				tabBarItemPaddingTop: 3,
+				tabBarItemPaddingBottom: 7,
+				tabBarBackgroundColor: colors.elevation.level1,
+				tabBarItemRippleColor: colors.primary,
+				// Keep the indicator's ripple mask while hiding its selected background.
+				tabBarItemActiveIndicatorEnabled: true,
+				tabBarItemActiveIndicatorColor: 'transparent',
+				// Match RNBT's Material indicator instead of scaling it with the artwork.
+				tabBarItemActiveIndicatorWidth: 64,
+				tabBarItemActiveIndicatorHeight: 32,
+				normal: {
+					tabBarItemTitleFontColor: colors.onSurfaceVariant,
+					tabBarItemIconColor: colors.onSurfaceVariant,
+				},
+				selected: {
+					tabBarItemTitleFontColor: colors.primary,
+					tabBarItemIconColor: colors.primary,
+				},
+			},
+			icon: {
+				type: 'imageSource',
+				imageSource: { uri: icon.default },
+				tinting: 'original',
+			},
+			selectedIcon: {
+				type: 'imageSource',
+				imageSource: { uri: icon.selected },
+				tinting: 'original',
+			},
+		},
+	}
 }
 
-const searchIcon = Icon.getImageSourceSync('magnify', 24) as nonNullableIcon
-const libraryIcon = Icon.getImageSourceSync('bookshelf', 24) as nonNullableIcon
-const profileIcon = Icon.getImageSourceSync('account', 24) as nonNullableIcon
+function iconSource(icon: SkinIcon | undefined, fallback: ImageSourcePropType) {
+	return {
+		default: icon?.default ? { uri: icon.default } : fallback,
+		selected: icon?.selected ? { uri: icon.selected } : fallback,
+	}
+}
 
-const validColor = (value: string | null | undefined, fallback: string) => {
+function nativeIconProps(
+	icon: SkinIcon | undefined,
+	fallback: ImageSourcePropType,
+	colors: MD3Theme['colors'],
+): NativeTabTriggerProps['unstable_nativeProps'] {
+	const source = iconSource(icon, fallback)
+
+	return {
+		...originalAndroidIcons(icon, colors),
+		ios: {
+			icon: {
+				type: 'imageSource',
+				imageSource: source.default,
+				renderingMode: icon?.default ? 'original' : 'template',
+			},
+			selectedIcon: {
+				type: 'imageSource',
+				imageSource: source.selected,
+				renderingMode: icon?.selected ? 'original' : 'template',
+			},
+		},
+	}
+}
+
+function validColor(value: string | null | undefined, fallback: string) {
 	if (!value) return fallback
+
 	try {
 		return Color(value).hex()
 	} catch {
@@ -47,154 +108,122 @@ const validColor = (value: string | null | undefined, fallback: string) => {
 }
 
 export default function TabLayout() {
-	const themes = useTheme().colors
-	const { data: dynamicFeedUpdate } = useBilibiliDynamicFeedUpdate()
+	const { colors } = useTheme()
 	const activeSkin = useActiveSkin()
 	const activeSkinIndex = useSkinStore((state) => state.activeSkinIndex)
-	const selectedSkin = activeSkin?.skins[activeSkinIndex]
-	const skinIcons = selectedSkin?.tabBar.icons
-	const skinTabBarBackground = selectedSkin?.tabBar.background
-	const activeTabColor = validColor(
-		selectedSkin?.colors.tailColorSelected,
-		themes.primary,
-	)
-	const inactiveTabColor = validColor(
-		selectedSkin?.colors.tailColor,
-		themes.onSurfaceVariant,
-	)
-	const useSkinTabs = Boolean(
-		skinIcons?.home.default &&
-		skinIcons.home.selected &&
-		skinIcons.library.default &&
-		skinIcons.library.selected &&
-		skinIcons.settings.default &&
-		skinIcons.settings.selected,
-	)
-	const dynamicDefaultIcon = Icon.getImageSourceSync(
-		'account-group-outline',
-		24,
-		themes.onSurfaceVariant,
-	) as nonNullableIcon
-	const dynamicSelectedIcon = Icon.getImageSourceSync(
-		'account-group',
-		24,
-		themes.primary,
-	) as nonNullableIcon
-	const themedIconRoutes = useMemo(
-		() =>
-			[
-				skinIcons?.home.default && skinIcons.home.selected ? 'index' : null,
-				skinIcons?.library.default && skinIcons.library.selected
-					? 'library/[tab]'
-					: null,
-				skinIcons?.dynamic?.default && skinIcons.dynamic.selected
-					? 'dynamic'
-					: null,
-				skinIcons?.settings.default && skinIcons.settings.selected
-					? 'my'
-					: null,
-			].filter((route): route is string => route !== null),
-		[skinIcons],
-	)
-	const renderSkinTabBar = useCallback(
-		(props: BottomTabBarProps) =>
-			skinTabBarBackground ? (
-				<SkinBottomTabBar
-					{...props}
-					activeColor={activeTabColor}
-					inactiveColor={inactiveTabColor}
-					background={skinTabBarBackground}
-					fallbackBackgroundColor={themes.elevation.level1}
-					themedIconRoutes={themedIconRoutes}
-				/>
-			) : null,
-		[
-			activeTabColor,
-			inactiveTabColor,
-			skinTabBarBackground,
-			themedIconRoutes,
-			themes.elevation.level1,
-		],
+	// 宽屏导航栏由根布局渲染；此时隐藏底部 Tab 栏。
+	const showRail = useContext(NativeTabRailWidthContext) > 0
+
+	const skin = activeSkin?.skins[activeSkinIndex]
+	const icons = skin?.tabBar.icons
+	const skinBackground = showRail ? null : skin?.tabBar.background
+	const activeColor = validColor(skin?.colors.tailColorSelected, colors.primary)
+
+	const inactiveColor = validColor(
+		skin?.colors.tailColor,
+		colors.onSurfaceVariant,
 	)
 
+	const { data: dynamicFeedUpdate } = useBilibiliDynamicFeedUpdate()
+	const showDynamicBadge = (dynamicFeedUpdate?.update_num ?? 0) > 0
+
+	const tabs = [
+		{
+			name: 'index' as const,
+			testID: 'tab-search',
+			label: '首页',
+			icon: icons?.home,
+			fallback: searchIcon,
+		},
+		{
+			name: 'library/[tab]' as const,
+			testID: 'tab-library',
+			label: '音乐库',
+			icon: icons?.library,
+			fallback: libraryIcon,
+		},
+		{
+			name: 'dynamic' as const,
+			testID: 'tab-dynamic',
+			label: '动态',
+			icon: icons?.dynamic,
+			fallback: dynamicIcon,
+			badge: showDynamicBadge,
+		},
+		{
+			name: 'my' as const,
+			testID: 'tab-my',
+			label: '我的',
+			icon: icons?.settings,
+			fallback: profileIcon,
+		},
+	]
+
+	const useSkinTabs = Boolean(
+		icons?.home.default &&
+		icons.home.selected &&
+		icons.library.default &&
+		icons.library.selected &&
+		icons.settings.default &&
+		icons.settings.selected,
+	)
+
+	// NativeTabPage's safe area is a margin, so this shows around iOS's floating tab bar.
+	const contentStyle = { backgroundColor: colors.background }
+
 	return (
-		<Tabs
-			disablePageAnimations
-			disableTintColor={useSkinTabs}
-			iconSize={useSkinTabs ? 50 : undefined}
-			tabBar={skinTabBarBackground ? renderSkinTabBar : undefined}
-			tabBarActiveTintColor={activeTabColor}
-			tabBarInactiveTintColor={inactiveTabColor}
-			activeIndicatorColor={'transparent'}
-			tabBarStyle={{ backgroundColor: themes.elevation.level1 }}
-			initialRouteName='index'
-		>
-			<Tabs.Screen
-				name='index'
-				options={{
-					title: '首页',
-					tabBarIcon: ({ focused }) => {
-						// 旧皮肤仍使用 home 作为第一个标签的图标槽位。
-						const icon = focused
-							? skinIcons?.home.selected
-							: skinIcons?.home.default
-						return icon ? { uri: icon, scale: 1 } : searchIcon
-					},
-					tabBarLabel: '首页',
-					lazy: true,
+		<View style={styles.layout}>
+			<NativeTabs
+				hidden={showRail || !!skinBackground}
+				tintColor={activeColor}
+				backgroundColor={colors.elevation.level1}
+				iconColor={{
+					default: inactiveColor,
+					selected: activeColor,
 				}}
-			/>
-			<Tabs.Screen
-				name='library/[tab]'
-				options={{
-					title: '音乐库',
-					tabBarIcon: ({ focused }) => {
-						const icon = focused
-							? skinIcons?.library.selected
-							: skinIcons?.library.default
-						return icon ? { uri: icon, scale: 1 } : libraryIcon
-					},
-					tabBarLabel: '音乐库',
-					lazy: true,
+				labelStyle={{
+					default: { color: inactiveColor },
+					selected: { color: activeColor },
 				}}
-			/>
-			<Tabs.Screen
-				name='dynamic'
-				options={{
-					title: '关注动态',
-					tabBarIcon: ({ focused }) => {
-						const icon = focused
-							? skinIcons?.dynamic?.selected
-							: skinIcons?.dynamic?.default
-						return icon
-							? { uri: icon, scale: 1 }
-							: focused
-								? dynamicSelectedIcon
-								: dynamicDefaultIcon
-					},
-					tabBarLabel: '动态',
-					tabBarBadge:
-						(dynamicFeedUpdate?.update_num ?? 0) > 0 ? ' ' : undefined,
-					tabBarBadgeBackgroundColor: themes.error,
-					tabBarBadgeTextColor: themes.onError,
-					lazy: true,
-				}}
-			/>
-			<Tabs.Screen
-				name='my'
-				options={{
-					title: '我的',
-					tabBarIcon: ({ focused }) => {
-						// 旧皮肤仍使用 settings 作为第三个标签的图标槽位。
-						const icon = focused
-							? skinIcons?.settings.selected
-							: skinIcons?.settings.default
-						return icon ? { uri: icon, scale: 1 } : profileIcon
-					},
-					tabBarLabel: '我的',
-					lazy: true,
-				}}
-			/>
-		</Tabs>
+				indicatorColor={useSkinTabs ? 'transparent' : colors.secondaryContainer}
+				minimizeBehavior='never'
+				backBehavior='initialRoute'
+			>
+				{tabs.map((tab) => (
+					<NativeTabs.Trigger
+						key={tab.name}
+						name={tab.name}
+						testID={tab.testID}
+						disableAutomaticContentInsets
+						contentStyle={contentStyle}
+						unstable_nativeProps={nativeIconProps(
+							tab.icon,
+							tab.fallback,
+							colors,
+						)}
+					>
+						<NativeTabs.Trigger.Label>{tab.label}</NativeTabs.Trigger.Label>
+						<NativeTabs.Trigger.Icon
+							src={iconSource(tab.icon, tab.fallback)}
+							renderingMode={tab.icon?.default ? 'original' : 'template'}
+						/>
+						{tab.badge ? <NativeTabs.Trigger.Badge /> : null}
+					</NativeTabs.Trigger>
+				))}
+			</NativeTabs>
+			{skinBackground && (
+				<SkinBottomTabBar
+					background={skinBackground}
+					activeColor={activeColor}
+					inactiveColor={inactiveColor}
+					fallbackBackgroundColor={colors.elevation.level1}
+					tabs={tabs}
+				/>
+			)}
+		</View>
 	)
 }
+
+const styles = StyleSheet.create({
+	layout: { flex: 1, minWidth: 0 },
+})

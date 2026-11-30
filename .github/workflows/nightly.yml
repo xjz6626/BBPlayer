@@ -9,7 +9,7 @@ on:
     types: [created]
 
 env:
-  NODE_VERSION: 22.x
+  NODE_VERSION: 26.x
   SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   NIGHTLY_TAG: nightly
@@ -201,7 +201,7 @@ jobs:
           # 检查 nightly release 是否存在
           if gh release view ${{ env.NIGHTLY_TAG }} > /dev/null 2>&1; then
             echo "Nightly release exists, updating..."
-            
+
             # 删除所有旧的 APK 附件
             gh release view ${{ env.NIGHTLY_TAG }} --json assets -q '.assets[].name' | while read asset; do
               if [[ "$asset" == *.apk ]]; then
@@ -209,13 +209,13 @@ jobs:
                 gh release delete-asset ${{ env.NIGHTLY_TAG }} "$asset" --yes || true
               fi
             done
-            
+
             # 上传新的 APK
             gh release upload ${{ env.NIGHTLY_TAG }} \
               "${{ env.APK_PATH }}" \
               "${{ env.UPDATE_MANIFEST_PATH }}" \
               --clobber
-            
+
             # 更新 release notes
             gh release edit ${{ env.NIGHTLY_TAG }} \
               --title "Nightly Build" \

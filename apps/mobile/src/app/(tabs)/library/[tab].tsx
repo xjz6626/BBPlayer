@@ -1,5 +1,4 @@
 import Icon from '@react-native-vector-icons/material-design-icons'
-import { useObserve } from 'expo-observe'
 import { useLocalSearchParams } from 'expo-router'
 import { useEffect, useState, useTransition } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -7,13 +6,14 @@ import { Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { SceneMap, TabBar, TabView } from 'react-native-tab-view'
 
+import NativeTabPage from '@/components/NativeTabPage'
 import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
 import CollectionListComponent from '@/features/library/collection/CollectionList'
 import FavoriteFolderListComponent from '@/features/library/favorite/FavoriteFolderList'
 import LocalPlaylistListComponent from '@/features/library/local/LocalPlaylistList'
 import MultiPageVideosListComponent from '@/features/library/multipage/MultiPageVideosList'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
-import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
+import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import { markPerfInteractive } from '@/lib/performance'
 
 const renderScene = SceneMap({
@@ -24,7 +24,7 @@ const renderScene = SceneMap({
 })
 
 const routes = [
-	{ key: 'local', title: '播放列表' },
+	{ key: 'local', title: '播放列表', testID: 'library-tab-local' },
 	{ key: 'favorite', title: '收藏夹' },
 	{ key: 'collection', title: '合集' },
 	{ key: 'multiPage', title: '分 p' },
@@ -37,25 +37,25 @@ export enum Tabs {
 	MultiPage = 3,
 }
 
-export default function Library() {
-	useNowPlayingBar()
+function LibraryContent() {
 	const [index, setIndex] = useState(Tabs.Local)
 	const [_, startTransition] = useTransition()
 	const insets = useSafeAreaInsets()
+	const { width, fontScale } = useResponsiveLayout()
+	const tabWidth = Math.max(width / routes.length, 80 * fontScale)
 	const colors = useTheme().colors
 	const headerForegroundColor = useSkinForegroundColor()
 	const { tab } = useLocalSearchParams<{ tab: string }>()
-	const { markInteractive } = useObserve()
 
 	useEffect(() => {
-		markInteractive()
 		void markPerfInteractive()
-	}, [markInteractive])
+	}, [])
 
 	// 仅在路由参数变化时定位分页，返回音乐库时保留用户当前选择。
 	useEffect(() => {
 		if (tab === undefined) return
 		const numTab = Number(tab)
+
 		if (!Number.isInteger(numTab) || numTab < 0 || numTab >= routes.length)
 			return
 		startTransition(() => {
@@ -85,8 +85,12 @@ export default function Library() {
 					style={[styles.tabView, { backgroundColor: 'transparent' }]}
 					navigationState={{ index, routes }}
 					renderScene={renderScene}
+					// 只渲染当前子页，其余子页首次切换过去时才渲染，避免首屏同时挂载 4 个列表
+					lazy
 					renderTabBar={(props) => (
 						<TabBar
+							scrollEnabled={tabWidth * routes.length > width}
+							tabStyle={{ width: tabWidth, paddingHorizontal: 4 }}
 							style={{
 								backgroundColor: 'transparent',
 								marginBottom: 8,
@@ -102,6 +106,16 @@ export default function Library() {
 						startTransition(() => {
 							setIndex(i)
 						})
+					}}
+					commonOptions={{
+						label: ({ labelText, color, style }) => (
+							<Text
+								numberOfLines={1}
+								style={[style, { color }]}
+							>
+								{labelText}
+							</Text>
+						),
 					}}
 					options={{
 						favorite: {
@@ -156,6 +170,7 @@ const styles = StyleSheet.create({
 	header: {
 		flexDirection: 'row',
 		alignItems: 'center',
+		minHeight: 56,
 		marginHorizontal: 16,
 		justifyContent: 'space-between',
 	},
@@ -166,3 +181,11 @@ const styles = StyleSheet.create({
 		flex: 1,
 	},
 })
+
+export default function Library() {
+	return (
+		<NativeTabPage name='(tabs)/library/[tab]'>
+			<LibraryContent />
+		</NativeTabPage>
+	)
+}

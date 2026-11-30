@@ -4,11 +4,10 @@ import {
 	type PlaybackErrorEvent,
 } from '@bbplayer/orpheus'
 import { fetch as NetInfoFetch } from '@react-native-community/netinfo'
-import { PermissionsAndroid, Platform } from 'react-native'
 
-import { lyricsQueryKeys } from '@/hooks/queries/lyrics'
+import { lyricsQueryKeys } from '@/hooks/queries/lyrics/keys'
 import { queryClient } from '@/lib/config/queryClient'
-import lyricService from '@/lib/services/lyricService'
+import { getLyricService } from '@/lib/services/getLyricService'
 import log, { reportErrorToSentry } from '@/utils/log'
 import { isActuallyOffline } from '@/utils/network'
 import { finalizeAndRecordCurrentTrack } from '@/utils/player'
@@ -48,13 +47,12 @@ function isUserSidePlaybackErrorCode(errorCode: number): boolean {
 
 class PlayerSideEffects {
 	private initialized = false
-	private isHandlingSpectrumVisualizerError = false
 
 	public initialize() {
 		if (this.initialized) return
 		this.initialized = true
 
-		logger.info('Initializing PlayerSideEffects')
+		logger.info('player.effects.initialize')
 
 		// 预加载功能完全没必要，当初那个鲨臂让我加的？？？？？
 		// Orpheus.addListener('onTrackStarted', () => {
@@ -67,7 +65,6 @@ class PlayerSideEffects {
 
 		// 设置播放器错误处理
 		this.setupErrorHandler()
-		this.setupSpectrumVisualizerErrorHandler()
 	}
 
 	/**
@@ -77,7 +74,7 @@ class PlayerSideEffects {
 	private registerHeadlessTask() {
 		registerOrpheusHeadlessTask(async (event) => {
 			if (event.eventName === 'onTrackStarted') {
-				await lyricService.pushLyricsToOverlays(event.trackId)
+				await getLyricService().pushLyricsToOverlays(event.trackId)
 			} else if (event.eventName === 'onTrackFinished') {
 				await finalizeAndRecordCurrentTrack(
 					event.trackId,
@@ -86,8 +83,8 @@ class PlayerSideEffects {
 				)
 			} else if (event.eventName === 'onRequestClearLyrics') {
 				// 桌面歌词面板「清空歌词」按钮被点击时，标记该曲目跳过歌词
-				logger.info('收到清空歌词请求', { trackId: event.trackId })
-				await lyricService.skipLyric(event.trackId)
+				logger.info('lyrics.clear_requested', { 'track.id': event.trackId })
+				await getLyricService().skipLyric(event.trackId)
 				// 使 React Query 缓存失效，让歌词面板立即显示跳过提示
 				// 使用 void 是因为软件在后台时不需要这个强制完成，可以等待到前台后再完成
 				void queryClient.invalidateQueries({
@@ -108,7 +105,9 @@ class PlayerSideEffects {
 		const rawMessage =
 			('rootCauseMessage' in event ? event.rootCauseMessage : null) ||
 			('message' in event ? event.message : null) ||
+			('error' in event ? event.error : null) ||
 			''
+
 		const errorCode = 'errorCode' in event ? event.errorCode : null
 
 		if (rawMessage.includes('Bilibili API Error')) {
@@ -123,9 +122,11 @@ class PlayerSideEffects {
 					shouldReport: false,
 				}
 			}
+
 			if (biliCode === '-101') {
 				return { message: 'Bilibili 账号未登录', shouldReport: false }
 			}
+
 			return {
 				message: `Bilibili API 错误: ${msg} (${biliCode})`,
 				shouldReport: false,
@@ -148,6 +149,7 @@ class PlayerSideEffects {
 
 		if (rawMessage.includes('Bilibili API Http Error')) {
 			const codeMatch = rawMessage.match(/Http Error: (\d+)/)
+
 			return {
 				message: `Bilibili 网络请求失败: ${codeMatch ? codeMatch[1] : 'Unknown'}`,
 				shouldReport: false,
@@ -156,6 +158,7 @@ class PlayerSideEffects {
 
 		if (event.platform === 'android') {
 			const networkState = await NetInfoFetch()
+
 			const rootMessage = [
 				event.rootCauseClass,
 				event.rootCauseMessage,
@@ -236,7 +239,9 @@ class PlayerSideEffects {
 
 		return {
 			message:
-				('message' in event ? event.message : null) || '播放器发生未知错误',
+				('message' in event ? event.message : null) ||
+				('error' in event ? event.error : null) ||
+				'播放器发生未知错误',
 			shouldReport: true,
 		}
 	}
@@ -253,6 +258,7 @@ class PlayerSideEffects {
 					'Unknown playback error',
 			)
 		}
+
 		return new Error(event.error || 'Unknown playback error')
 	}
 
@@ -261,7 +267,20 @@ class PlayerSideEffects {
 	 */
 	private setupErrorHandler() {
 		Orpheus.addListener('onPlayerError', async (event) => {
-			logger.error('播放器错误事件：', { event })
+			// 显式选择跨平台诊断字段，不上传整个原生事件或堆栈对象。
+			logger.error('player.error', {
+				'player.platform': event.platform,
+				'error.message': 'message' in event ? event.message : event.error,
+				'error.code': 'errorCode' in event ? event.errorCode : undefined,
+				'error.type':
+					'rootCauseClass' in event ? event.rootCauseClass : undefined,
+				'error.code_name':
+					event.platform === 'android' ? event.errorCodeName : undefined,
+				'error.root_cause_message':
+					event.platform === 'android' ? event.rootCauseMessage : undefined,
+			})
+
+			const sentryError = this.toSentryError(event)
 
 			let playerErrorInfo = {
 				message:
@@ -273,7 +292,11 @@ class PlayerSideEffects {
 				try {
 					playerErrorInfo = await this.getPlayerErrorInfo(event)
 				} catch (error) {
-					logger.error('解析播放器错误失败：', { error, event })
+					logger.error(
+						'player.error_parse_failed',
+						{ 'player.platform': event.platform },
+						error,
+					)
 				}
 
 				toast.error(playerErrorInfo.message, {
@@ -282,45 +305,15 @@ class PlayerSideEffects {
 				})
 
 				if (playerErrorInfo.shouldReport) {
-					reportErrorToSentry(
-						this.toSentryError(event),
-						'播放器错误事件',
-						'Native.Player',
-					)
+					reportErrorToSentry(sentryError, '播放器错误事件', 'Native.Player')
 				}
 			} catch (error) {
-				logger.error('处理播放器错误事件失败：', { error, event })
+				logger.error(
+					'player.error_handle_failed',
+					{ 'player.platform': event.platform },
+					error,
+				)
 			}
-		})
-	}
-
-	private setupSpectrumVisualizerErrorHandler() {
-		Orpheus.addListener('onSpectrumVisualizerError', (event) => {
-			if (this.isHandlingSpectrumVisualizerError) return
-
-			void (async () => {
-				this.isHandlingSpectrumVisualizerError = true
-				try {
-					const hasPermission =
-						Platform.OS !== 'android' ||
-						(await PermissionsAndroid.check(
-							PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-						))
-
-					if (!hasPermission) {
-						toast.info('未获得麦克风权限，已关闭频谱显示')
-						return
-					}
-
-					toast.error('当前设备或音频输出不支持系统频谱分析，已关闭频谱显示', {
-						description: event.message,
-					})
-				} catch (error) {
-					logger.error('处理频谱初始化错误失败', { error, event })
-				} finally {
-					this.isHandlingSpectrumVisualizerError = false
-				}
-			})()
 		})
 	}
 }

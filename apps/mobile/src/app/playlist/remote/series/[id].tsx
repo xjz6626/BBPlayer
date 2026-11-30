@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshControl, StyleSheet, View } from 'react-native'
 import { Appbar, Button, useTheme } from 'react-native-paper'
 
+import PlaylistDetailLayout from '@/components/layout/PlaylistDetailLayout'
 import { PlaylistError } from '@/features/playlist/remote/components/PlaylistError'
 import { PlaylistHeader } from '@/features/playlist/remote/components/PlaylistHeader'
 import { TrackList } from '@/features/playlist/remote/components/RemoteTrackList'
@@ -68,6 +69,7 @@ export default function SeriesPage() {
 
 	const { selected, selectMode, toggle, enterSelectMode, setSelected } =
 		useTrackSelection()
+
 	const selection = useMemo(
 		() => ({
 			active: selectMode,
@@ -81,12 +83,14 @@ export default function SeriesPage() {
 	const { listRef, handleDoubleTap } = useDoubleTapScrollToTop()
 
 	const seriesId = Number(id)
+
 	const {
 		data: seriesMetadata,
 		isPending: isMetadataPending,
 		isError: isMetadataError,
 		refetch: refetchMetadata,
 	} = useSeriesMetadata(seriesId)
+
 	const {
 		data: archivesData,
 		isPending: isArchivesPending,
@@ -97,8 +101,10 @@ export default function SeriesPage() {
 		fetchNextPage,
 		refetch: refetchArchives,
 	} = useInfiniteSeriesArchives(seriesId, seriesMetadata?.mid)
+
 	const { data: uploader } = useOtherUserInfo(seriesMetadata?.mid ?? 0, false)
 	const artistName = uploader?.name ?? `UP主 ${seriesMetadata?.mid ?? ''}`
+
 	const tracks = useMemo(
 		() =>
 			archivesData?.pages.flatMap((page) =>
@@ -115,6 +121,7 @@ export default function SeriesPage() {
 			onError: () => void 0,
 		},
 	)
+
 	const {
 		backgroundColor,
 		primaryButtonColor,
@@ -140,7 +147,7 @@ export default function SeriesPage() {
 		)
 	}, [id, openModal])
 
-	const handleRefresh = useCallback(async () => {
+	const handleRefresh = async () => {
 		setRefreshing(true)
 		await listRef.current?.scrollToOffset({ offset: 0, animated: false })
 		queryClient.setQueryData(
@@ -155,7 +162,7 @@ export default function SeriesPage() {
 		)
 		await Promise.all([refetchMetadata(), refetchArchives()])
 		setRefreshing(false)
-	}, [listRef, refetchArchives, refetchMetadata, seriesId, seriesMetadata?.mid])
+	}
 
 	useEffect(() => {
 		if (
@@ -208,10 +215,12 @@ export default function SeriesPage() {
 				{selectMode ? (
 					<>
 						<Appbar.Action
+							testID='remote-playlist-select-all'
 							icon='select-all'
 							onPress={() => setSelected(new Set(tracks.map((t) => t.id)))}
 						/>
 						<Appbar.Action
+							testID='remote-playlist-invert-selection'
 							icon='select-compare'
 							onPress={() =>
 								setSelected(
@@ -222,11 +231,14 @@ export default function SeriesPage() {
 							}
 						/>
 						<Appbar.Action
+							testID='remote-playlist-batch-add'
 							icon='playlist-plus'
 							onPress={() => {
 								const payloads = []
+
 								for (const selectedId of selected) {
 									const track = tracks.find((t) => t.id === selectedId)
+
 									if (track) {
 										payloads.push({
 											track: track as Track,
@@ -234,6 +246,7 @@ export default function SeriesPage() {
 										})
 									}
 								}
+
 								openModal('BatchAddTracksToLocalPlaylist', {
 									payloads,
 								})
@@ -245,67 +258,71 @@ export default function SeriesPage() {
 				)}
 			</Appbar.Header>
 
-			<View style={styles.listContainer}>
-				<TrackList
-					listRef={listRef}
-					tracks={tracks}
-					playTrack={playTrack}
-					trackMenuItems={trackMenuItems}
-					selection={selection}
-					isFetchingNextPage={isFetchingNextPage}
-					hasNextPage={hasNextPage && !isFetchNextPageError}
-					{...(isFetchNextPageError
-						? {
-								ListFooterComponent: (
-									<Button onPress={() => void fetchNextPage()}>
-										重试加载更多
-									</Button>
-								),
-							}
-						: {})}
-					onEndReached={
-						hasNextPage &&
-						!refreshing &&
-						!isFetchingNextPage &&
-						!isFetchNextPageError
-							? () => void fetchNextPage()
-							: undefined
-					}
-					onEndReachedThreshold={0.5}
-					ListHeaderComponent={
-						<PlaylistHeader
-							cover={coverRef ?? undefined}
-							title={seriesMetadata.name}
-							subtitles={`${artistName}\u2009•\u2009${seriesMetadata.total}\u2009首歌曲`}
-							description={seriesMetadata.description}
-							onClickMainButton={handleSync}
-							mainButtonIcon={'sync'}
-							linkedPlaylistId={linkedPlaylistId}
-							id={id}
-							primaryButtonColor={primaryButtonColor}
-							primaryButtonTextColor={primaryButtonTextColor}
-							secondaryButtonContainerColor={secondaryButtonContainerColor}
-							secondaryButtonIconColor={secondaryButtonIconColor}
-						/>
-					}
-					refreshControl={
-						<RefreshControl
-							refreshing={refreshing}
-							onRefresh={() => void handleRefresh()}
-							colors={[colors.primary]}
-						/>
-					}
-				/>
-			</View>
+			<PlaylistDetailLayout
+				header={
+					<PlaylistHeader
+						cover={coverRef ?? undefined}
+						title={seriesMetadata.name}
+						subtitles={`${artistName}\u2009•\u2009${seriesMetadata.total}\u2009首歌曲`}
+						description={seriesMetadata.description}
+						onClickMainButton={handleSync}
+						mainButtonIcon={'sync'}
+						linkedPlaylistId={linkedPlaylistId}
+						id={id}
+						primaryButtonColor={primaryButtonColor}
+						primaryButtonTextColor={primaryButtonTextColor}
+						secondaryButtonContainerColor={secondaryButtonContainerColor}
+						secondaryButtonIconColor={secondaryButtonIconColor}
+					/>
+				}
+			>
+				{(listHeader) => (
+					<TrackList
+						listRef={listRef}
+						tracks={tracks}
+						playTrack={playTrack}
+						trackMenuItems={trackMenuItems}
+						selection={selection}
+						isFetchingNextPage={isFetchingNextPage}
+						hasNextPage={hasNextPage && !isFetchNextPageError}
+						{...(isFetchNextPageError
+							? {
+									ListFooterComponent: (
+										<Button
+											testID='remote-playlist-load-more-retry'
+											onPress={() => void fetchNextPage()}
+										>
+											重试加载更多
+										</Button>
+									),
+								}
+							: {})}
+						onEndReached={
+							hasNextPage &&
+							!refreshing &&
+							!isFetchingNextPage &&
+							!isFetchNextPageError
+								? () => void fetchNextPage()
+								: undefined
+						}
+						onEndReachedThreshold={0.5}
+						ListHeaderComponent={listHeader}
+						refreshControl={
+							<RefreshControl
+								refreshing={refreshing}
+								onRefresh={() => void handleRefresh()}
+								colors={[colors.primary]}
+							/>
+						}
+					/>
+				)}
+			</PlaylistDetailLayout>
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
 	container: {
-		flex: 1,
-	},
-	listContainer: {
 		flex: 1,
 	},
 })

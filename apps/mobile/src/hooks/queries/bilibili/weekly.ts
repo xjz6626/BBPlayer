@@ -1,6 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
-
 import useAppStore from '@/hooks/stores/useAppStore'
+import { useTracedQuery } from '@/hooks/utils/useTracedQuery'
 import { getLatestWeeklyVocalRank } from '@/lib/services/weeklyVocalRank'
 
 export const weeklyVocalRankQueryKey = [
@@ -11,7 +10,8 @@ export const weeklyVocalRankQueryKey = [
 export const useWeeklyVocalRank = () => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'bilibili.weekly.request' },
 		queryKey: weeklyVocalRankQueryKey,
 		queryFn: ({ signal }) => getLatestWeeklyVocalRank({ signal }),
 		enabled: hasCookie,

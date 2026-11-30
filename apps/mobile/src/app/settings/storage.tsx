@@ -2,7 +2,7 @@ import { clearCacheAsync } from '@bbplayer/native'
 import { Orpheus } from '@bbplayer/orpheus'
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import {
 	Appbar,
@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MenuView } from '@/components/common/FunctionalMenu'
 import IconButton from '@/components/common/IconButton'
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
+import { useSettingsSplit } from '@/components/layout/SettingsNavigation'
 import StorageUsageChart, {
 	type StorageSegment,
 } from '@/features/storage/StorageUsageChart'
@@ -54,8 +55,19 @@ const clearImageCache = async () => {
 	}
 }
 
+// 图片缓存由 expo-image 自己管理；其余运行数据缓存由 native 处理；
+// Media3 在线播放缓存由 orpheus 处理。
+async function clearAllCaches() {
+	const imageCacheCleared = await Image.clearDiskCache()
+
+	if (!imageCacheCleared) throw new Error('图片磁盘缓存清理失败')
+	await clearCacheAsync()
+	await Orpheus.clearPlaybackCache()
+}
+
 export default function StorageSettingsPage() {
 	const router = useRouter()
+	const split = useSettingsSplit()
 	const colors = useTheme().colors
 	const insets = useSafeAreaInsets()
 	const haveTrack = useCurrentTrack()
@@ -94,8 +106,9 @@ export default function StorageSettingsPage() {
 		}
 	}, [isError, usageError])
 
-	const items = useMemo<UsageItem[]>(() => {
+	const items = ((): UsageItem[] => {
 		if (!usage) return []
+
 		return [
 			{
 				key: 'runtimeCache',
@@ -140,31 +153,25 @@ export default function StorageSettingsPage() {
 				value: usage.packageBytes,
 			},
 		]
-	}, [usage, colors, router])
+	})()
 
-	const total = useMemo(
-		() => items.reduce((sum, item) => sum + item.value, 0),
-		[items],
-	)
+	const total = items.reduce((sum, item) => sum + item.value, 0)
+
 	const clearable = usage ? usage.runtimeCacheBytes + usage.musicCacheBytes : 0
 
 	const clearCache = async () => {
 		if (isClearing) return
 		setIsClearing(true)
+
 		try {
-			// 图片缓存由 expo-image 自己管理；其余运行数据缓存由 native 处理；
-			// Media3 在线播放缓存由 orpheus 处理。
-			const imageCacheCleared = await Image.clearDiskCache()
-			if (!imageCacheCleared) throw new Error('图片磁盘缓存清理失败')
-			await clearCacheAsync()
-			await Orpheus.clearPlaybackCache()
+			await clearAllCaches()
 			await refetch()
 			toast.success('缓存已清理')
 		} catch (error) {
 			toastAndLogError('清理缓存失败', error, 'StorageSettings')
-		} finally {
-			setIsClearing(false)
 		}
+
+		setIsClearing(false)
 	}
 
 	const confirmClearCache = () => {
@@ -185,7 +192,7 @@ export default function StorageSettingsPage() {
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header>
-				<Appbar.BackAction onPress={() => router.back()} />
+				{!split && <Appbar.BackAction onPress={() => router.back()} />}
 				<Appbar.Content title='下载与存储' />
 			</Appbar.Header>
 			<ScrollView
@@ -226,6 +233,7 @@ export default function StorageSettingsPage() {
 						</Text>
 					</View>
 					<IconButton
+						testID='storage-download-covers'
 						icon='image-sync'
 						size={20}
 						onPress={() => openModal('CoverDownloadProgress', undefined)}
@@ -304,6 +312,7 @@ export default function StorageSettingsPage() {
 							))}
 						</View>
 						<Button
+							testID='storage-clear-cache'
 							mode='contained-tonal'
 							icon='delete-sweep'
 							loading={isClearing}
@@ -313,6 +322,7 @@ export default function StorageSettingsPage() {
 							清理缓存
 						</Button>
 						<Button
+							testID='storage-clear-image-cache'
 							mode='text'
 							icon='image-remove'
 							onPress={() => void clearImageCache()}

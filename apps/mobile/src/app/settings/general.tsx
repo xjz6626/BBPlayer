@@ -1,6 +1,4 @@
-import * as FileSystem from 'expo-file-system'
 import { useRouter } from 'expo-router'
-import * as Sharing from 'expo-sharing'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { Appbar, Text, useTheme } from 'react-native-paper'
@@ -10,12 +8,14 @@ import { MenuView } from '@/components/common/FunctionalMenu'
 import IconButton from '@/components/common/IconButton'
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
 import UniversalSwitch from '@/components/common/UniversalSwitch'
+import { useSettingsSplit } from '@/components/layout/SettingsNavigation'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import useAppStore from '@/hooks/stores/useAppStore'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { useMenuActions } from '@/hooks/ui/useMenuActions'
 import { checkForAppUpdate } from '@/lib/services/updateService'
 import { toastAndLogError } from '@/utils/error-handling'
+import { shareTodayLogFile } from '@/utils/shareLog'
 import {
 	getStartupScreen,
 	setStartupScreen as persistStartupScreen,
@@ -29,6 +29,7 @@ function setStartupScreen(screen: 'home' | 'library') {
 
 export default function GeneralSettingsPage() {
 	const router = useRouter()
+	const split = useSettingsSplit()
 	const colors = useTheme().colors
 	const insets = useSafeAreaInsets()
 	const haveTrack = useCurrentTrack()
@@ -37,12 +38,14 @@ export default function GeneralSettingsPage() {
 	const setEnableDataCollection = useAppStore(
 		(state) => state.setEnableDataCollection,
 	)
+
 	const enableDataCollection = useAppStore(
 		(state) => state.settings.enableDataCollection,
 	)
 
 	const setEnableDebugLog = useAppStore((state) => state.setEnableDebugLog)
 	const enableDebugLog = useAppStore((state) => state.settings.enableDebugLog)
+
 	const expandMultiPageOnSync = useAppStore(
 		(state) => state.settings.expandMultiPageOnSync,
 	)
@@ -56,15 +59,19 @@ export default function GeneralSettingsPage() {
 
 	const handleCheckForUpdate = async () => {
 		setIsCheckingForUpdate(true)
+
 		try {
 			const result = await checkForAppUpdate()
+
 			if (result.isErr()) {
 				toast.error('检查更新失败', { description: result.error.message })
 				setIsCheckingForUpdate(false)
+
 				return
 			}
 
 			const { update } = result.value
+
 			if (update) {
 				if (update.forced) {
 					openModal('UpdateApp', update, { dismissible: false })
@@ -77,6 +84,7 @@ export default function GeneralSettingsPage() {
 		} catch (e) {
 			toast.error('检查更新时发生未知错误', { description: String(e) })
 		}
+
 		setIsCheckingForUpdate(false)
 	}
 
@@ -106,7 +114,7 @@ export default function GeneralSettingsPage() {
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header>
-				<Appbar.BackAction onPress={() => router.back()} />
+				{!split && <Appbar.BackAction onPress={() => router.back()} />}
 				<Appbar.Content title='通用设置' />
 			</Appbar.Header>
 			<ScrollView
@@ -156,6 +164,7 @@ export default function GeneralSettingsPage() {
 							// 使用 setSettings 方法会跳转到「2025-08-05 播放」的页面？but why？只能先使用 setState
 							useAppStore.setState((state) => {
 								state.settings.expandMultiPageOnSync = value
+
 								return state
 							})
 						}
@@ -217,16 +226,9 @@ async function performShareLog(
 	isSharingRef: { current: boolean },
 ) {
 	try {
-		const d = new Date()
-		const dateString = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
-		const file = new FileSystem.File(
-			FileSystem.Paths.document,
-			'logs',
-			`${dateString}.log`,
-		)
-		if (file.exists) {
-			await Sharing.shareAsync(file.uri)
-		} else {
+		const shared = await shareTodayLogFile()
+
+		if (!shared) {
 			toastAndLogError('', new Error('无法分享日志：未找到日志文件'), 'UI.Test')
 		}
 	} catch (e) {

@@ -1,6 +1,5 @@
-import { useMutation } from '@tanstack/react-query'
-
 import { userQueryKeys } from '@/hooks/queries/bilibili/user'
+import { useTracedMutation } from '@/hooks/utils/useTracedQuery'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import type { BilibiliUserRelation } from '@/types/apis/bilibili'
 import { toastAndLogError } from '@/utils/error-handling'
@@ -8,7 +7,8 @@ import { returnOrThrowAsync } from '@/utils/neverthrow-utils'
 import toast from '@/utils/toast'
 
 export const useModifyUserRelation = () =>
-	useMutation({
+	useTracedMutation({
+		span: { name: 'bilibili.user.request' },
 		mutationFn: ({ mid, follow }: { mid: number; follow: boolean }) =>
 			returnOrThrowAsync(
 				bilibiliApi.modifyUserRelation({ mid, follow }).map(() => true),
@@ -16,12 +16,15 @@ export const useModifyUserRelation = () =>
 		onMutate: async ({ mid, follow }, context) => {
 			const queryKey = userQueryKeys.relation(mid)
 			await context.client.cancelQueries({ queryKey })
+
 			const previous =
 				context.client.getQueryData<BilibiliUserRelation>(queryKey)
+
 			context.client.setQueryData<BilibiliUserRelation>(queryKey, {
 				mid,
 				attribute: follow ? 2 : 0,
 			})
+
 			return { previous }
 		},
 		onSuccess: (_data, { follow }) => {

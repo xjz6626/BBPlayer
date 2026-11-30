@@ -14,7 +14,9 @@ const appSkinCache = new Map<string, AppSkin | null>()
 
 const toAbsolute = (rootUri: string, path: string | null): string | null => {
 	if (!path) return null
+
 	if (/^(file|https?):\/\//.test(path)) return path
+
 	return `${rootUri.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
 }
 
@@ -26,6 +28,7 @@ const resolveAppSkinUris = (
 	...appSkin,
 	skins: appSkin.skins.map((s, index) => {
 		const manifestSkin = manifest.skins[index]
+
 		const libraryIcons = manifestSkin
 			? resolveLibraryTabIconUrls(manifestSkin)
 			: null
@@ -117,7 +120,9 @@ const loadInstalledSkin = (
 	return ResultAsync.fromPromise(
 		(async () => {
 			const file = new File(meta.rootUri, 'skin.json')
+
 			if (!file.exists) return null
+
 			return JSON.parse(await file.text()) as InstalledSkin
 		})(),
 		(e) => createSkinNotFound(meta.id, e),
@@ -134,14 +139,20 @@ export const loadActiveSkin = (
 	meta: InstalledSkinMeta,
 ): ResultAsync<AppSkin | null, ServiceError> => {
 	const cached = appSkinCache.get(meta.id)
+
 	if (cached !== undefined) {
-		log.debug('[runtime] cache hit', { skinId: meta.id, appSkin: !!cached })
+		log.debug('theme.cache.hit', {
+			'theme.skin_id': meta.id,
+			'theme.app_skin': !!cached,
+		})
+
 		return okAsync(cached)
 	}
 
 	return loadInstalledSkin(meta).andThen((skin) => {
 		if (!skin) {
 			appSkinCache.set(meta.id, null)
+
 			return okAsync(null)
 		}
 
@@ -152,7 +163,9 @@ export const loadActiveSkin = (
 					meta.rootUri,
 					skin.manifest,
 				)
+
 				appSkinCache.set(meta.id, resolved)
+
 				return resolved
 			})(),
 			(e) => createSkinNotFound(meta.id, e),

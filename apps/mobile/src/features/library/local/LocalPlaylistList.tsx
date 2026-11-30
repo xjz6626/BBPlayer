@@ -11,6 +11,7 @@ import ThemedRefreshControl, {
 	ThemedRefreshIndicator,
 } from '@/components/theme/ThemedRefreshControl'
 import { DataFetchingError } from '@/features/library/shared/DataFetchingError'
+import { useLibraryGrid } from '@/features/library/shared/useLibraryGrid'
 import { LocalPlaylistListSkeleton } from '@/features/library/skeletons/LibraryTabSkeleton'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
@@ -58,6 +59,7 @@ const renderPlaylistItem = ({
 const LocalPlaylistListComponent = memo(() => {
 	const router = useRouter()
 	const { colors } = useTheme()
+	const { columns } = useLibraryGrid()
 	const haveTrack = useCurrentTrack()
 	const [refreshing, setRefreshing] = useState(false)
 	const [searchQuery, setSearchQuery] = useState('')
@@ -83,6 +85,7 @@ const LocalPlaylistListComponent = memo(() => {
 		if (!playlists) return []
 
 		if (!hasBilibiliCookie()) return playlists
+
 		return [
 			{
 				id: 1145141919810,
@@ -168,6 +171,8 @@ const LocalPlaylistListComponent = memo(() => {
 					<MenuView {...menuActions}>
 						<IconButton
 							icon='plus'
+							testID='library-playlist-menu'
+							accessibilityLabel='播放列表操作'
 							size={20}
 						/>
 					</MenuView>
@@ -175,6 +180,7 @@ const LocalPlaylistListComponent = memo(() => {
 			</View>
 			<Searchbar
 				placeholder='搜索播放列表'
+				testID='library-playlist-search'
 				onChangeText={setSearchQuery}
 				value={searchQuery}
 				mode='bar'
@@ -188,6 +194,7 @@ const LocalPlaylistListComponent = memo(() => {
 				}}
 			>
 				<LegendList
+					numColumns={columns}
 					contentContainerStyle={{ paddingBottom: haveTrack ? 90 : 10 }}
 					showsVerticalScrollIndicator={false}
 					data={finalPlaylists ?? []}
@@ -216,7 +223,12 @@ const LocalPlaylistListComponent = memo(() => {
 						</Text>
 					}
 					ListEmptyComponent={
-						<Text style={styles.emptyList}>没有播放列表</Text>
+						<Text
+							testID='library-playlist-empty'
+							style={styles.emptyList}
+						>
+							没有播放列表
+						</Text>
 					}
 				/>
 			</View>
@@ -231,11 +243,13 @@ const styles = StyleSheet.create({
 		marginHorizontal: 16,
 	},
 	headerContainer: {
-		height: 48,
+		minHeight: 48,
 		marginBottom: 4,
 		flexDirection: 'row',
 		alignItems: 'center',
 		justifyContent: 'space-between',
+		flexWrap: 'wrap',
+		columnGap: 8,
 	},
 	headerTitle: {
 		fontWeight: 'bold',

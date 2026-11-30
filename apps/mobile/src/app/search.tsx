@@ -1,6 +1,4 @@
-import { useObserve } from 'expo-observe'
 import { useFocusEffect, useRouter } from 'expo-router'
-import { useIncomingShare } from 'expo-sharing'
 import {
 	type ComponentRef,
 	useCallback,
@@ -33,6 +31,7 @@ import SearchSuggestions from '@/features/search/SearchSuggestions'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
 import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
+import { useAppIncomingShare } from '@/hooks/useAppIncomingShare'
 import { markPerfInteractive } from '@/lib/performance'
 import { toastAndLogError } from '@/utils/error-handling'
 import {
@@ -52,20 +51,26 @@ export default function SearchPage() {
 	const headerForegroundColor = useSkinForegroundColor()
 	const [searchQuery, setSearchQuery] = useState('')
 	const deferredSearchQuery = useDeferredValue(searchQuery)
+
 	const [searchHistory, setSearchHistory] =
 		useMMKVObject<SearchHistoryItem[]>(SEARCH_HISTORY_KEY)
+
 	const [isLoading, setIsLoading] = useState(false)
 	const [searchFocused, setSearchFocused] = useState(false)
+
 	const suggestionsVisible =
 		searchFocused &&
 		searchQuery.trim().length > 0 &&
 		deferredSearchQuery.trim().length > 0
+
 	const searchBarRef = useRef<ComponentRef<typeof Searchbar>>(null)
+
 	const dismissPanel = useCallback(() => {
 		setSearchFocused(false)
 		searchBarRef.current?.blur()
 		Keyboard.dismiss()
 	}, [])
+
 	useFocusEffect(
 		useCallback(() => {
 			const backSubscription = BackHandler.addEventListener(
@@ -73,14 +78,17 @@ export default function SearchPage() {
 				() => {
 					if (!searchFocused) return false
 					dismissPanel()
+
 					return true
 				},
 			)
+
 			// Android 在输入法打开时会先由系统处理返回键，此时仍需收起面板。
 			const keyboardSubscription = Keyboard.addListener(
 				'keyboardDidHide',
 				dismissPanel,
 			)
+
 			return () => {
 				backSubscription.remove()
 				keyboardSubscription.remove()
@@ -90,13 +98,13 @@ export default function SearchPage() {
 	useFocusEffect(useCallback(() => () => dismissPanel(), [dismissPanel]))
 	const [contentHeight, setContentHeight] = useState(0)
 	const contentBottomPadding = haveTrack ? 86 : 24
+
 	const { resolvedSharedPayloads, isResolving, clearSharedPayloads } =
-		useIncomingShare()
-	const { markInteractive } = useObserve()
+		useAppIncomingShare()
+
 	useEffect(() => {
-		markInteractive()
 		void markPerfInteractive()
-	}, [markInteractive])
+	}, [])
 
 	const saveSearchHistory = useCallback(
 		(history: SearchHistoryItem[]) => {
@@ -120,6 +128,7 @@ export default function SearchPage() {
 			}
 
 			const currentHistory = searchHistory ?? []
+
 			const existingIndex = currentHistory.findIndex(
 				(item) => item.text.toLowerCase() === query.toLowerCase(),
 			)
@@ -151,11 +160,14 @@ export default function SearchPage() {
 			if (!query.trim()) return
 			dismissPanel()
 			setIsLoading(true)
+
 			try {
 				const result = await matchSearchStrategies(query)
+
 				if (navigateWithSearchStrategy(result, router) === 1) {
 					addSearchHistory(query)
 				}
+
 				setSearchQuery('')
 			} catch (error) {
 				toastAndLogError('搜索失败，请重试', error, 'UI.Search')
@@ -193,6 +205,7 @@ export default function SearchPage() {
 	const handleRemoveHistoryItem = useCallback(
 		(id: string) => {
 			const item = searchHistory?.find((h) => h.id === id)
+
 			if (!item) return
 			alert(
 				'删除搜索历史？',
@@ -215,6 +228,7 @@ export default function SearchPage() {
 
 	useEffect(() => {
 		if (resolvedSharedPayloads.length === 0) return
+
 		if (resolvedSharedPayloads.length > 1) {
 			if (Platform.OS === 'android') {
 				ToastAndroid.show('收到多个共享内容，已忽略', ToastAndroid.SHORT)
@@ -226,13 +240,17 @@ export default function SearchPage() {
 				)
 			}
 		}
+
 		const data = resolvedSharedPayloads[0]
 		let query: string | undefined
+
 		if (data.shareType === 'text') {
 			query = data.value
 		}
+
 		if (!query) {
 			clearSharedPayloads()
+
 			return
 		}
 

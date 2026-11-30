@@ -1,7 +1,13 @@
+import {
+	isNativeLyricsViewSupported,
+	NativeLyricsView,
+	type NativeLyricLine,
+} from '@bbplayer/lyrics-view'
 import { parseAndMergeLyrics, type LyricLine } from '@bbplayer/splash'
 import MaskedView from '@react-native-masked-view/masked-view'
 import { LinearGradient } from 'expo-linear-gradient'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ScrollViewInstance } from 'react-native'
 import {
 	Pressable,
 	ScrollView,
@@ -15,6 +21,7 @@ import Animated, {
 	useSharedValue,
 	useDerivedValue,
 } from 'react-native-reanimated'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnRN } from 'react-native-worklets'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -26,6 +33,7 @@ import useAppStore from '@/hooks/stores/useAppStore'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { queryClient } from '@/lib/config/queryClient'
 import lyricService from '@/lib/services/lyricService'
+import type { LyricFileData } from '@/types/player/lyrics'
 import { toastAndLogError } from '@/utils/error-handling'
 
 import { ModernLyricLineItem, OldSchoolLyricLineItem } from './LyricLineItem'
@@ -35,25 +43,115 @@ import {
 } from './LyricsControlOverlay'
 import { LyricsOffsetControl } from './LyricsOffsetControl'
 
+// Keep enough room for lyrics above the playback panel (all sizes are in dp).
+const MIN_HEIGHT_WITH_CONTROLS = 520
+
+type DisplayLyricLine = LyricLine & { isPaddingItem?: boolean }
+
+interface DisplayLyrics {
+	// 末尾带一个占位行，解析失败或为空时为 null
+	lines: DisplayLyricLine[] | null
+	// 不含占位行，用于播放进度同步
+	syncLines: LyricLine[]
+}
+
+function buildDisplayLyrics(lyrics: LyricFileData | undefined): DisplayLyrics {
+	if (!lyrics?.lrc) return { lines: [], syncLines: [] }
+
+	let parsedLines
+
+	try {
+		parsedLines = parseAndMergeLyrics({
+			lrc: lyrics.lrc,
+			tlyric: lyrics.tlyric,
+			romalrc: lyrics.romalrc,
+		})
+	} catch (_e) {
+		return { lines: null, syncLines: [] }
+	}
+
+	if (parsedLines.length === 0) return { lines: null, syncLines: [] }
+
+	const lastLine = parsedLines.at(-1)
+
+	const paddingTimestamp = (lastLine ? lastLine.startTime : 0) + Number.EPSILON
+
+	const lines: DisplayLyricLine[] = [
+		...parsedLines,
+		{
+			startTime: paddingTimestamp,
+			endTime: paddingTimestamp,
+			content: '',
+			translations: [],
+			isDynamic: false,
+			spans: [],
+			isPaddingItem: true,
+		},
+	]
+
+	return { lines, syncLines: parsedLines }
+}
+
+function buildNativeLines(
+	lines: LyricLine[],
+	preferredLyricType: 'translation' | 'romaji',
+	enableVerbatimLyrics: boolean,
+): NativeLyricLine[] {
+	return lines.map((line) => {
+		const subText =
+			preferredLyricType === 'romaji'
+				? line.romaji || line.translation || line.translations?.[0]
+				: line.translation || line.romaji || line.translations?.[0]
+
+		return {
+			startTime: line.startTime,
+			endTime: line.endTime,
+			content: line.content,
+			subText,
+			spans:
+				enableVerbatimLyrics && line.isDynamic
+					? line.spans.map((span) => ({
+							text: span.text,
+							startTime: span.startTime,
+							endTime: span.endTime,
+						}))
+					: [],
+		}
+	})
+}
+
 const Lyrics = memo(function Lyrics({
 	currentIndex,
 	onPressBackground,
+	embedded = false,
 }: {
 	currentIndex: number
+	embedded?: boolean
 	onPressBackground?: () => void
 }) {
 	const dimensions = useWindowDimensions()
 	const windowHeight = dimensions.height
-	const colors = useTheme().colors
+	const insets = useSafeAreaInsets()
+	const [pageHeight, setPageHeight] = useState(0)
+
+	const showControls =
+		!embedded && pageHeight - insets.bottom >= MIN_HEIGHT_WITH_CONTROLS
+
+	const { colors, dark: isDarkTheme } = useTheme()
+
 	const isFluidBackground = useAppStore(
-		(state) => state.settings.playerBackgroundStyle === 'fluid',
+		(state) =>
+			!state.settings.pureWhiteBackground &&
+			state.settings.playerBackgroundStyle === 'fluid',
 	)
-	const scrollViewRef = useRef<Animated.ScrollView>(null)
+
+	const scrollViewRef = useRef<ScrollViewInstance>(null)
 	const itemLayoutsRef = useRef<{ [index: number]: number }>({})
 
 	const scrollToIndex = useCallback(
 		(index: number, animated = true) => {
 			const y = itemLayoutsRef.current[index]
+
 			if (y !== undefined && scrollViewRef.current) {
 				scrollViewRef.current.scrollTo({
 					y: Math.max(0, y - windowHeight * 0.15),
@@ -66,11 +164,18 @@ const Lyrics = memo(function Lyrics({
 
 	const [offsetMenuVisible, setOffsetMenuVisible] = useState(false)
 	const track = useCurrentTrack()
+
 	const enableOldSchoolStyleLyric = useAppStore(
 		(state) => state.settings.enableOldSchoolStyleLyric,
 	)
+
 	const enableVerbatimLyrics = useAppStore(
 		(state) => state.settings.enableVerbatimLyrics,
+	)
+
+	const useNativeLyrics = useAppStore(
+		(state) =>
+			isNativeLyricsViewSupported && state.settings.enableAppleStyleLyrics,
 	)
 
 	const { position: currentTime } = useSmoothProgress()
@@ -85,6 +190,7 @@ const Lyrics = memo(function Lyrics({
 		isError,
 		error,
 	} = useSmartFetchLyrics(currentIndex === 1, track ?? undefined)
+
 	const [preferredLyricType, setPreferredLyricType] = useState<
 		'translation' | 'romaji'
 	>('translation')
@@ -108,38 +214,10 @@ const Lyrics = memo(function Lyrics({
 		return currentTime.value - offsetSharedValue.value
 	})
 
-	const finalLyrics = useMemo(() => {
-		if (!lyrics?.lrc) return []
-
-		let parsedLines
-		try {
-			parsedLines = parseAndMergeLyrics({
-				lrc: lyrics.lrc,
-				tlyric: lyrics.tlyric,
-				romalrc: lyrics.romalrc,
-			})
-		} catch (_e) {
-			return null
-		}
-
-		if (parsedLines.length === 0) return null
-
-		const lastLine = parsedLines.at(-1)
-		const paddingTimestamp =
-			(lastLine ? lastLine.startTime : 0) + Number.EPSILON
-		return [
-			...parsedLines,
-			{
-				startTime: paddingTimestamp,
-				endTime: paddingTimestamp,
-				content: '',
-				translations: [],
-				isDynamic: false,
-				spans: [],
-				isPaddingItem: true,
-			} as LyricLine & { isPaddingItem?: boolean },
-		]
-	}, [lyrics])
+	const { lines: finalLyrics, syncLines } = useMemo(
+		() => buildDisplayLyrics(lyrics),
+		[lyrics],
+	)
 
 	const {
 		currentLyricIndex,
@@ -147,12 +225,18 @@ const Lyrics = memo(function Lyrics({
 		onUserScrollStart,
 		handleJumpToLyric,
 	} = useLyricSync(
-		((finalLyrics ?? []) as (LyricLine & { isPaddingItem?: boolean })[]).filter(
-			(l) => !l.isPaddingItem,
-		),
+		syncLines,
 		scrollToIndex,
 		-tempOffset,
-		currentIndex === 1,
+		currentIndex === 1 && !useNativeLyrics,
+	)
+
+	const nativeLines = useMemo(
+		() =>
+			useNativeLyrics
+				? buildNativeLines(syncLines, preferredLyricType, enableVerbatimLyrics)
+				: [],
+		[useNativeLyrics, syncLines, preferredLyricType, enableVerbatimLyrics],
 	)
 
 	const scrollHandler = useAnimatedScrollHandler({
@@ -170,10 +254,12 @@ const Lyrics = memo(function Lyrics({
 
 	const handleCloseOffsetMenu = () => {
 		setOffsetMenuVisible(false)
+
 		if (!lyrics || !track) return
 
 		requestAnimationFrame(async () => {
 			const currentLyrics = lyrics
+
 			const newLyrics = {
 				...currentLyrics,
 				misc: {
@@ -181,6 +267,7 @@ const Lyrics = memo(function Lyrics({
 					userOffset: tempOffset,
 				},
 			}
+
 			queryClient.setQueryData(
 				lyricsQueryKeys.smartFetchLyrics(track.uniqueKey),
 				newLyrics,
@@ -190,6 +277,7 @@ const Lyrics = memo(function Lyrics({
 				newLyrics,
 				track.uniqueKey,
 			)
+
 			if (saveResult.isErr()) {
 				toastAndLogError('保存歌词偏移量失败', saveResult.error, 'Lyrics')
 			}
@@ -275,6 +363,7 @@ const Lyrics = memo(function Lyrics({
 				</Animated.ScrollView>
 			)
 		}
+
 		return (
 			<Animated.ScrollView
 				nestedScrollEnabled
@@ -339,69 +428,100 @@ const Lyrics = memo(function Lyrics({
 		)
 	}
 
+	const hasFluidControls = isFluidBackground && showControls
+
+	const renderNativeLyrics = () => (
+		<NativeLyricsView
+			style={{ flex: 1, pointerEvents: offsetMenuVisible ? 'none' : 'auto' }}
+			lines={nativeLines}
+			offset={tempOffset}
+			paused={currentIndex !== 1}
+			color={isDarkTheme ? '#FFFFFF' : '#000000'}
+			blendMode={isDarkTheme ? 'plus' : 'normal'}
+			fadeTop={60}
+			fadeBottom={60}
+			bottomInset={hasFluidControls ? LYRICS_CONTROLS_OVERLAY_HEIGHT - 60 : 0}
+			onLinePress={({ nativeEvent }) => {
+				void handleJumpToLyric(nativeEvent.index)
+			}}
+			onBackgroundPress={onPressBackground}
+		/>
+	)
+
+	const showNativeLyrics =
+		useNativeLyrics && !lyrics.errorMessage && !!lyrics.lrc && !!finalLyrics
+
 	return (
 		<View
 			style={styles.lyricsContainer}
 			testID='player-lyrics-view'
+			onLayout={({ nativeEvent }) => setPageHeight(nativeEvent.layout.height)}
 		>
 			<View style={styles.lyricsContent}>
-				<MaskedView
-					style={{ flex: 1 }}
-					maskElement={
-						<View
-							style={{ flex: 1 }}
-							pointerEvents='none'
-						>
-							<LinearGradient
-								style={[styles.gradient]}
-								start={{ x: 0, y: 0 }}
-								end={{ x: 0, y: 1 }}
-								colors={['transparent', colors.background]}
-								locations={[0, 1]}
-							/>
-
+				{showNativeLyrics ? (
+					renderNativeLyrics()
+				) : (
+					<MaskedView
+						style={{ flex: 1 }}
+						maskElement={
 							<View
-								style={{
-									flex: 1,
-									backgroundColor: colors.background,
-								}}
-							/>
+								style={{ flex: 1 }}
+								pointerEvents='none'
+							>
+								<LinearGradient
+									style={[styles.gradient]}
+									start={{ x: 0, y: 0 }}
+									end={{ x: 0, y: 1 }}
+									colors={['transparent', colors.background]}
+									locations={[0, 1]}
+								/>
 
-							<LinearGradient
-								style={[
-									styles.gradient,
-									isFluidBackground && {
-										height: LYRICS_CONTROLS_OVERLAY_HEIGHT,
-									},
-								]}
-								start={{ x: 0, y: 0 }}
-								end={{ x: 0, y: 1 }}
-								colors={[colors.background, 'transparent']}
-								locations={[
-									0,
-									isFluidBackground ? 60 / LYRICS_CONTROLS_OVERLAY_HEIGHT : 1,
-								]}
-							/>
-						</View>
-					}
-				>
-					{renderLyrics()}
-				</MaskedView>
+								<View
+									style={{
+										flex: 1,
+										backgroundColor: colors.background,
+									}}
+								/>
+
+								<LinearGradient
+									style={[
+										styles.gradient,
+										hasFluidControls && {
+											height: LYRICS_CONTROLS_OVERLAY_HEIGHT,
+										},
+									]}
+									start={{ x: 0, y: 0 }}
+									end={{ x: 0, y: 1 }}
+									colors={[colors.background, 'transparent']}
+									locations={[
+										0,
+										hasFluidControls ? 60 / LYRICS_CONTROLS_OVERLAY_HEIGHT : 1,
+									]}
+								/>
+							</View>
+						}
+					>
+						{renderLyrics()}
+					</MaskedView>
+				)}
 			</View>
 
 			{/* 播放器控件覆盖层 */}
-			<LyricsControlOverlay
-				offsetMenuVisible={offsetMenuVisible}
-				showTranslationToggle={!!lyrics?.tlyric && !!lyrics?.romalrc}
-				translationType={preferredLyricType}
-				onToggleTranslation={() =>
-					setPreferredLyricType((prev) =>
-						prev === 'translation' ? 'romaji' : 'translation',
-					)
-				}
-				onEditLyrics={handleEditLyrics}
-				onOpenOffsetMenu={handleOpenOffsetMenu}
-			/>
+			{(showControls || embedded) && (
+				<LyricsControlOverlay
+					playbackControls={!embedded}
+					offsetMenuVisible={offsetMenuVisible}
+					showTranslationToggle={!!lyrics?.tlyric && !!lyrics?.romalrc}
+					translationType={preferredLyricType}
+					onToggleTranslation={() =>
+						setPreferredLyricType((prev) =>
+							prev === 'translation' ? 'romaji' : 'translation',
+						)
+					}
+					onEditLyrics={handleEditLyrics}
+					onOpenOffsetMenu={handleOpenOffsetMenu}
+				/>
+			)}
 
 			{/* 歌词偏移量调整面板 */}
 			<LyricsOffsetControl

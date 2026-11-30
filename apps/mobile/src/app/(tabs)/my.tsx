@@ -3,7 +3,6 @@ import dayjs from 'dayjs'
 import { eq } from 'drizzle-orm'
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite'
 import { Image } from 'expo-image'
-import { useObserve } from 'expo-observe'
 import { useRouter } from 'expo-router'
 import { useEffect, useRef } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
@@ -13,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import IconButton from '@/components/common/IconButton'
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
+import NativeTabPage from '@/components/NativeTabPage'
 import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
 import { SyncFailuresSheet } from '@/features/playlist/local/components/SyncFailuresSheet'
 import ListeningRecordSection from '@/features/profile/ListeningRecordSection'
@@ -23,20 +23,21 @@ import { useModalStore } from '@/hooks/stores/useModalStore'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
-import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
+import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import db from '@/lib/db/db'
 import * as schema from '@/lib/db/schema'
 import { markPerfInteractive } from '@/lib/performance'
 
-export default function MyPage() {
-	useNowPlayingBar()
+function MyPageContent() {
 	const { colors } = useTheme()
 	const insets = useSafeAreaInsets()
+	const { isTwoPane, isCompact: compact } = useResponsiveLayout()
 	const router = useRouter()
 	const haveTrack = useCurrentTrack()
 	const hideStarPrompt = useAppStore((state) => state.settings.hideStarPrompt)
 	const openModal = useModalStore((state) => state.open)
 	const syncFailuresSheetRef = useRef<TrueSheet>(null)
+
 	const { data: syncFailures } = useLiveQuery(
 		db
 			.select({ id: schema.playlistSyncQueue.id })
@@ -55,11 +56,10 @@ export default function MyPage() {
 	const activeSkin = useActiveSkin()
 	const avatarFrameIndex = useSkinStore((state) => state.activeAvatarFrameIndex)
 	const avatarFrame = activeSkin?.avatarFrames[avatarFrameIndex]
-	const { markInteractive } = useObserve()
 	useEffect(() => {
-		markInteractive()
 		void markPerfInteractive()
-	}, [markInteractive])
+	}, [])
+
 	const chevron = () => (
 		<Icon
 			source='chevron-right'
@@ -71,7 +71,17 @@ export default function MyPage() {
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<SkinAppbarBackground height={insets.top + 100} />
-			<View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+			<View
+				style={[
+					styles.header,
+					compact && { paddingBottom: 4 },
+					{
+						paddingTop: insets.top + 8,
+						// 标题行固定 56dp，与其他 Tab 页标题位置一致。
+						minHeight: insets.top + 8 + 56 + (compact ? 4 : 12),
+					},
+				]}
+			>
 				<Text
 					variant='headlineSmall'
 					style={[styles.bold, { color: headerForegroundColor }]}
@@ -90,6 +100,7 @@ export default function MyPage() {
 					<IconButton
 						icon='cog-outline'
 						accessibilityLabel='设置'
+						testID='profile-settings'
 						iconColor={headerForegroundColor}
 						onPress={() => router.navigate('/settings')}
 					/>
@@ -102,170 +113,207 @@ export default function MyPage() {
 				]}
 				showsVerticalScrollIndicator={false}
 			>
-				<View style={styles.accounts}>
-					<Touchable
-						accessibilityRole='button'
-						accessibilityLabel={
-							hasCookie ? '管理 Bilibili 账号' : '登录 Bilibili 账号'
-						}
-						style={styles.profile}
-						onPress={() => router.navigate('/settings/bilibili-account')}
-					>
-						<View style={styles.avatarWrapper}>
-							<Image
-								style={styles.avatar}
-								source={
-									profile?.face
-										? { uri: profile.face }
-										: require('../../../assets/images/bilibili-default-avatar.jpg')
+				<View
+					style={{
+						flexDirection: isTwoPane ? 'row' : 'column',
+						gap: isTwoPane ? 32 : 0,
+					}}
+				>
+					<View style={isTwoPane ? { width: 300 } : undefined}>
+						<View style={styles.accounts}>
+							<Touchable
+								testID='my-bilibili-account'
+								accessibilityRole='button'
+								accessibilityLabel={
+									hasCookie ? '管理 Bilibili 账号' : '登录 Bilibili 账号'
 								}
-								cachePolicy='disk'
+								style={[styles.profile, compact && styles.compactProfile]}
+								onPress={() => router.navigate('/settings/bilibili-account')}
+							>
+								<View
+									style={[
+										styles.avatarWrapper,
+										compact && { width: 48, height: 48 },
+									]}
+								>
+									<Image
+										style={[
+											styles.avatar,
+											compact && { width: 48, height: 48, borderRadius: 24 },
+										]}
+										source={
+											profile?.face
+												? { uri: profile.face }
+												: require('../../../assets/images/bilibili-default-avatar.jpg')
+										}
+										cachePolicy='disk'
+									/>
+									{avatarFrame && (
+										<Image
+											source={avatarFrame}
+											style={[
+												styles.avatarFrame,
+												compact && { width: 64, height: 64 },
+											]}
+											contentFit='contain'
+											cachePolicy='memory-disk'
+										/>
+									)}
+								</View>
+								<View style={[styles.profileText, compact && { gap: 2 }]}>
+									<Text
+										variant={compact ? 'titleMedium' : 'titleLarge'}
+										style={styles.bold}
+										numberOfLines={1}
+									>
+										{hasCookie
+											? (profile?.name ?? 'Bilibili 用户')
+											: '登录 Bilibili'}
+									</Text>
+									<Text
+										variant='bodyMedium'
+										style={{ color: colors.onSurfaceVariant }}
+									>
+										{hasCookie
+											? 'Bilibili 账号'
+											: '登录后使用收藏夹、关注与稍后再看'}
+									</Text>
+								</View>
+								{chevron()}
+							</Touchable>
+							<Touchable
+								testID='my-bbplayer-account'
+								accessibilityRole='button'
+								accessibilityLabel='BBPlayer 账号'
+								style={[
+									styles.accountBar,
+									{ backgroundColor: colors.surfaceVariant },
+								]}
+								onPress={() => router.navigate('/settings/account')}
+							>
+								<Icon
+									source='link-variant'
+									size={20}
+									color={colors.onSurfaceVariant}
+								/>
+								<Text
+									variant='titleSmall'
+									style={{ color: colors.onSurfaceVariant }}
+								>
+									BBPlayer 账号
+								</Text>
+								<Text
+									variant='bodySmall'
+									style={[
+										styles.accountStatus,
+										{ color: colors.onSurfaceVariant },
+									]}
+									numberOfLines={1}
+								>
+									{token ? (account?.name ?? '已登录') : '未登录'}
+								</Text>
+								{chevron()}
+							</Touchable>
+						</View>
+
+						{!isTwoPane && <ListeningRecordSection compact={compact} />}
+						<SettingsSectionTitle
+							title='我的内容'
+							first
+						/>
+						<View>
+							{syncFailures.length > 0 && (
+								<List.Item
+									testID='my-sync-failures'
+									title='歌单同步失败'
+									left={(props) => (
+										<List.Icon
+											{...props}
+											icon='alert-circle-outline'
+											color={colors.error}
+										/>
+									)}
+									right={chevron}
+									onPress={() => void syncFailuresSheetRef.current?.present()}
+								/>
+							)}
+							<List.Item
+								testID='my-recently-played'
+								title='最近常听'
+								left={(props) => (
+									<List.Icon
+										{...props}
+										icon='history'
+									/>
+								)}
+								right={chevron}
+								onPress={() => router.navigate('/playlist/recently')}
 							/>
-							{avatarFrame && (
-								<Image
-									source={avatarFrame}
-									style={styles.avatarFrame}
-									contentFit='contain'
-									cachePolicy='memory-disk'
-								/>
-							)}
+							<List.Item
+								testID='my-following'
+								title='我的关注'
+								left={(props) => (
+									<List.Icon
+										{...props}
+										icon='account-heart-outline'
+									/>
+								)}
+								right={chevron}
+								onPress={() => router.navigate('/following')}
+							/>
+							<List.Item
+								testID='my-downloads'
+								title='下载'
+								left={(props) => (
+									<List.Icon
+										{...props}
+										icon='download-box-outline'
+									/>
+								)}
+								right={chevron}
+								onPress={() => router.navigate('/downloaded')}
+							/>
+							<List.Item
+								testID='my-to-view'
+								title='稍后再看'
+								left={(props) => (
+									<List.Icon
+										{...props}
+										icon='clock-outline'
+									/>
+								)}
+								right={chevron}
+								onPress={() =>
+									router.navigate(
+										hasCookie
+											? '/playlist/remote/toview'
+											: '/settings/bilibili-account',
+									)
+								}
+							/>
+							<List.Item
+								testID='my-on-this-day'
+								title='那月今日'
+								left={(props) => (
+									<List.Icon
+										{...props}
+										icon='calendar-month-outline'
+									/>
+								)}
+								right={chevron}
+								onPress={() =>
+									router.navigate(
+										`/history/${dayjs().subtract(1, 'month').format('YYYY-MM-DD')}`,
+									)
+								}
+							/>
 						</View>
-						<View style={styles.profileText}>
-							<Text
-								variant='titleLarge'
-								style={styles.bold}
-								numberOfLines={1}
-							>
-								{hasCookie
-									? (profile?.name ?? 'Bilibili 用户')
-									: '登录 Bilibili'}
-							</Text>
-							<Text
-								variant='bodyMedium'
-								style={{ color: colors.onSurfaceVariant }}
-							>
-								{hasCookie
-									? 'Bilibili 账号'
-									: '登录后使用收藏夹、关注与稍后再看'}
-							</Text>
+					</View>
+					{isTwoPane && (
+						<View style={{ flex: 1, minWidth: 0 }}>
+							<ListeningRecordSection compact={compact} />
 						</View>
-						{chevron()}
-					</Touchable>
-					<Touchable
-						accessibilityRole='button'
-						accessibilityLabel='BBPlayer 账号'
-						style={[
-							styles.accountBar,
-							{ backgroundColor: colors.surfaceVariant },
-						]}
-						onPress={() => router.navigate('/settings/account')}
-					>
-						<Icon
-							source='link-variant'
-							size={20}
-							color={colors.onSurfaceVariant}
-						/>
-						<Text
-							variant='titleSmall'
-							style={{ color: colors.onSurfaceVariant }}
-						>
-							BBPlayer 账号
-						</Text>
-						<Text
-							variant='bodySmall'
-							style={[styles.accountStatus, { color: colors.onSurfaceVariant }]}
-							numberOfLines={1}
-						>
-							{token ? (account?.name ?? '已登录') : '未登录'}
-						</Text>
-						{chevron()}
-					</Touchable>
-				</View>
-				<ListeningRecordSection />
-				<SettingsSectionTitle
-					title='我的内容'
-					first
-				/>
-				<View>
-					{syncFailures.length > 0 && (
-						<List.Item
-							title='歌单同步失败'
-							left={(props) => (
-								<List.Icon
-									{...props}
-									icon='alert-circle-outline'
-									color={colors.error}
-								/>
-							)}
-							right={chevron}
-							onPress={() => void syncFailuresSheetRef.current?.present()}
-						/>
 					)}
-					<List.Item
-						title='最近常听'
-						left={(props) => (
-							<List.Icon
-								{...props}
-								icon='history'
-							/>
-						)}
-						right={chevron}
-						onPress={() => router.navigate('/playlist/recently')}
-					/>
-					<List.Item
-						title='我的关注'
-						left={(props) => (
-							<List.Icon
-								{...props}
-								icon='account-heart-outline'
-							/>
-						)}
-						right={chevron}
-						onPress={() => router.navigate('/following')}
-					/>
-					<List.Item
-						title='下载'
-						left={(props) => (
-							<List.Icon
-								{...props}
-								icon='download-box-outline'
-							/>
-						)}
-						right={chevron}
-						onPress={() => router.navigate('/downloaded')}
-					/>
-					<List.Item
-						title='稍后再看'
-						left={(props) => (
-							<List.Icon
-								{...props}
-								icon='clock-outline'
-							/>
-						)}
-						right={chevron}
-						onPress={() =>
-							router.navigate(
-								hasCookie
-									? '/playlist/remote/toview'
-									: '/settings/bilibili-account',
-							)
-						}
-					/>
-					<List.Item
-						title='那月今日'
-						left={(props) => (
-							<List.Icon
-								{...props}
-								icon='calendar-month-outline'
-							/>
-						)}
-						right={chevron}
-						onPress={() =>
-							router.navigate(
-								`/history/${dayjs().subtract(1, 'month').format('YYYY-MM-DD')}`,
-							)
-						}
-					/>
 				</View>
 			</ScrollView>
 			<SyncFailuresSheet ref={syncFailuresSheetRef} />
@@ -296,6 +344,7 @@ const styles = StyleSheet.create({
 		gap: 8,
 	},
 	accountStatus: { flex: 1, textAlign: 'right' },
+	compactProfile: { minHeight: 72, paddingVertical: 8, gap: 12 },
 	profile: {
 		paddingVertical: 16,
 		flexDirection: 'row',
@@ -313,3 +362,11 @@ const styles = StyleSheet.create({
 	avatar: { width: 64, height: 64, borderRadius: 32 },
 	avatarFrame: { position: 'absolute', width: 86, height: 86 },
 })
+
+export default function MyPage() {
+	return (
+		<NativeTabPage name='(tabs)/my'>
+			<MyPageContent />
+		</NativeTabPage>
+	)
+}

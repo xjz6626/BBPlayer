@@ -2,7 +2,9 @@ import { writeFileSync } from 'node:fs'
 
 const requireEnv = (name) => {
 	const value = process.env[name]?.trim()
+
 	if (!value) throw new Error(`${name} is required`)
+
 	return value
 }
 
@@ -16,6 +18,7 @@ const outputPath = requireEnv('UPDATE_MANIFEST_PATH')
 const notes = requireEnv('RELEASE_NOTES')
 
 const releaseBaseUrl = `${serverUrl}/${repository}/releases`
+
 const manifest = {
 	buildCommit: commit,
 	version: `nightly-${shortCommit}`,

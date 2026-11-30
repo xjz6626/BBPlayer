@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -23,33 +22,48 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.common.LifecycleState
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.typedarray.Float32Array
+import java.io.IOException
 import expo.modules.orpheus.util.DirectoryPickerContract
 import expo.modules.orpheus.exception.ControllerNotInitializedException
+import expo.modules.orpheus.manager.AudioQualityInfo
+import expo.modules.orpheus.manager.AudioQualityStore
 import expo.modules.orpheus.manager.CoverDownloadManager
+import expo.modules.orpheus.manager.EQ_BAND_COUNT
+import expo.modules.orpheus.manager.EqualizerConfigHolder
+import expo.modules.orpheus.manager.EqualizerState
+import expo.modules.orpheus.manager.sanitizeEqGain
 import expo.modules.orpheus.manager.DownloadCache
 import expo.modules.orpheus.manager.LyricsConsumer
 import expo.modules.orpheus.manager.LyriconBackend
-import expo.modules.orpheus.manager.SpectrumManager
+import expo.modules.orpheus.manager.SpectrumAnalyzer
 import expo.modules.orpheus.model.DownloadTaskRecord
 import expo.modules.orpheus.model.TrackRecord
 import expo.modules.orpheus.service.OrpheusDownloadService
 import expo.modules.orpheus.service.OrpheusMusicService
+import expo.modules.orpheus.telemetry.LogTags
+import expo.modules.bbplayernative.telemetry.NativeLog
+import expo.modules.orpheus.telemetry.OrpheusTelemetry
 import expo.modules.orpheus.util.DownloadUtil
+import expo.modules.orpheus.util.TrackAudioEffectStorage
 import expo.modules.orpheus.util.ExportOptions
 import expo.modules.orpheus.util.GeneralStorage
+import expo.modules.orpheus.util.StoredEqualizerConfig
 import expo.modules.orpheus.util.LoudnessStorage
-import expo.modules.orpheus.util.TrackAudioEffectStorage
 import expo.modules.orpheus.util.TrackResumeStorage
 import expo.modules.orpheus.util.runExportDownloads
 import expo.modules.orpheus.util.toJsMap
 import expo.modules.orpheus.util.toMediaItem
+import expo.modules.orpheus.telemetry.PlaybackTracer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -83,25 +97,14 @@ class ExpoOrpheusModule : Module() {
 
     private var downloadManager: DownloadManager? = null
 
-    private val spectrumManager = SpectrumManager { audioSessionId, error ->
-        GeneralStorage.setSpectrumVisualizerEnabled(false)
-        sendEvent(
-            "onSpectrumVisualizerEnabledChanged", mapOf(
-                "enabled" to false
-            )
-        )
-        sendEvent(
-            "onSpectrumVisualizerError", mapOf(
-                "audioSessionId" to audioSessionId,
-                "message" to (error.message ?: error.javaClass.simpleName)
-            )
-        )
-    }
+    /** 后台时不向 JS 发送进度事件：JS 端只有界面在用它，发了也只是白白唤醒 JS 线程 */
+    private var isAppInForeground = true
+    private var serviceReadyListener: ((OrpheusMusicService) -> Unit)? = null
+
     private var tempBuffer: FloatArray? = null
-    private var spectrumCaptureRequested = false
-    private var isAppForeground = true
-    @Volatile
-    private var isModuleDestroyed = false
+
+    /** EQ 的 holder 与 MMKV 是两份状态，读改写必须在同一把锁内完成 */
+    private val equalizerLock = GeneralStorage.equalizerConfigLock
 
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -114,59 +117,9 @@ class ExpoOrpheusModule : Module() {
     // 记录上一首歌曲的 ID，用于在切歌时发送给 JS
     private var lastMediaId: String? = null
 
+    private var audioQualityListener: OrpheusMusicService.AudioQualityEventListener? = null
+
     val json = Json { ignoreUnknownKeys = true }
-
-    private var boundService: OrpheusMusicService? = null
-
-    private val statusChangeListener =
-        object : expo.modules.orpheus.manager.StatusBarLyricsManager.StatusChangeListener {
-            override fun onStatusChanged() {
-                sendEvent("onStatusBarLyricsStatusChanged", emptyMap<String, Any>())
-            }
-        }
-
-    private val trackEventListener = object : OrpheusMusicService.TrackEventListener {
-        override fun onTrackStarted(trackId: String, reason: Int) {
-            sendEvent(
-                "onTrackStarted", mapOf(
-                    "trackId" to trackId,
-                    "reason" to reason
-                )
-            )
-        }
-
-        override fun onTrackFinished(
-            trackId: String,
-            finalPosition: Double,
-            duration: Double
-        ) {
-            sendEvent(
-                "onTrackFinished", mapOf(
-                    "trackId" to trackId,
-                    "finalPosition" to finalPosition,
-                    "duration" to duration
-                )
-            )
-        }
-    }
-
-    private val lyricEventListener = object : OrpheusMusicService.LyricEventListener {
-        override fun onLyricCleared(trackId: String) {
-            sendEvent(
-                "onRequestClearLyrics", mapOf(
-                    "trackId" to trackId
-                )
-            )
-        }
-    }
-
-    private val serviceReadyListener: (OrpheusMusicService) -> Unit = { service ->
-        mainHandler.post {
-            if (!isModuleDestroyed) {
-                bindToService(service)
-            }
-        }
-    }
 
     private val playerListener = object : Player.Listener {
 
@@ -175,7 +128,6 @@ class ExpoOrpheusModule : Module() {
          */
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val newId = mediaItem?.mediaId ?: ""
-            Log.e("Orpheus", "onMediaItemTransition: $reason")
 
             // Headless task is handled by Service, no need to send event here if removed from API
             lastMediaId = newId
@@ -219,22 +171,46 @@ class ExpoOrpheusModule : Module() {
                 )
             )
 
-            updateSpectrumManagerState()
             updateProgressRunnerState()
-        }
-
-        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            updateSpectrumManagerState()
         }
 
         /**
          * 处理错误
          */
         override fun onPlayerError(error: PlaybackException) {
-            if (OrpheusMusicService.instance?.isRecoveringFromPlaybackError == true) {
-                Log.w("Orpheus", "Suppressing recoverable player error while retrying", error)
+            val service = OrpheusMusicService.instance
+            val mediaId = player?.currentMediaItem?.mediaId
+            // 续读时流对不上，服务会清缓存后从原位置自动重载，用户无感知，不报给 JS
+            if (service?.isRecoverableCacheError(error) == true || service?.isRecoveringFromPlaybackError == true) {
+                NativeLog.warning(
+                    LogTags.PLAYER,
+                    "player.error.recovering",
+                    mapOf("error.code_name" to error.errorCodeName, "track.id" to mediaId),
+                    error,
+                )
                 return
             }
+            val audioState = service?.audioDebugTracker?.describeAudioState()
+            // 先写 context 再发事件：JS 收到事件后上报的 issue 才能带上它
+            OrpheusTelemetry.update(
+                "lastPlayerError" to mapOf(
+                    "code" to error.errorCodeName,
+                    "mediaId" to (mediaId ?: "none"),
+                    "positionMs" to (player?.currentPosition ?: -1L),
+                    "audio" to (audioState ?: "unknown"),
+                ),
+            )
+            NativeLog.error(
+                LogTags.PLAYER,
+                "player.error",
+                (service?.audioDebugTracker?.logAttributes().orEmpty()) + mapOf(
+                    "error.code_name" to error.errorCodeName,
+                    "error.code" to error.errorCode,
+                    "track.id" to mediaId,
+                    "player.position_ms" to player?.currentPosition,
+                ),
+                error,
+            )
             val map = error.toJsMap().toMutableMap()
             map["platform"] = "android"
             sendEvent("onPlayerError", map)
@@ -259,6 +235,66 @@ class ExpoOrpheusModule : Module() {
         }
     }
 
+    /**
+     * 频谱开着就一直采集 PCM（包括后台）：写进 AudioTrack 的 PCM 要等已缓冲的数据播完才播出，
+     * 等频谱可见了才开始采集的话，这段时间没有和声音对齐的数据，频谱会空白。
+     * 采集只是在播放线程本来就要写 AudioTrack 时顺手混成单声道，不会多唤醒；FFT 只在 JS 读取时才算
+     */
+    private fun updateSpectrumCapture() {
+        SpectrumAnalyzer.isCapturing = GeneralStorage.isSpectrumVisualizerEnabled()
+    }
+
+    private fun buildEqualizerSettingsMap(): Map<String, Any?> =
+        synchronized(equalizerLock) {
+            val state = EqualizerConfigHolder.get()
+            mapOf<String, Any?>(
+                "enabled" to state.enabled,
+                "preampDb" to state.preampDb.toDouble(),
+                "limiterEnabled" to state.limiterEnabled,
+                "gainsDb" to state.copyOfGains().map { it.toDouble() },
+                "activePresetId" to GeneralStorage.getEqualizerConfig().activePresetId,
+            )
+        }
+
+    private fun toEqualizerGains(gainsDb: List<Double>): FloatArray =
+        FloatArray(EQ_BAND_COUNT) { index -> gainsDb.getOrElse(index) { 0.0 }.toFloat() }
+
+    private class EqualizerUpdate(
+        val enabled: Boolean,
+        val preampDb: Float,
+        val limiterEnabled: Boolean,
+        val gainsDb: FloatArray,
+        val activePresetId: String?
+    )
+
+    /**
+     * 以当前状态为基准写入一次 EQ 变更：读当前状态、落盘、更新 holder、生成快照与发送事件都在锁内，
+     * 保证并发提交时事件顺序与状态提交顺序一致；落盘失败会直接抛出，holder 保持旧值
+     */
+    private fun applyEqualizerSettings(update: (EqualizerState) -> EqualizerUpdate): Map<String, Any?> =
+        synchronized(equalizerLock) {
+            val state = EqualizerConfigHolder.get()
+            val next = update(state)
+            GeneralStorage.setEqualizerConfig(
+                StoredEqualizerConfig(
+                    enabled = next.enabled,
+                    preampDb = next.preampDb,
+                    limiterEnabled = next.limiterEnabled,
+                    gainsDb = next.gainsDb.toList(),
+                    activePresetId = next.activePresetId,
+                )
+            )
+            EqualizerConfigHolder.update(
+                enabled = next.enabled,
+                preampDb = next.preampDb,
+                limiterEnabled = next.limiterEnabled,
+                gainsDb = next.gainsDb,
+            )
+            buildEqualizerSettingsMap().also { settings ->
+                runCatching { sendEvent("onEqualizerChanged", settings) }
+            }
+        }
+
     @OptIn(UnstableApi::class)
     override fun definition() = ModuleDefinition {
         Name("Orpheus")
@@ -275,10 +311,11 @@ class ExpoOrpheusModule : Module() {
             "onCoverDownloadProgress",
             "onExportProgress",
             "onStatusBarLyricsStatusChanged",
-            "onSpectrumVisualizerError",
             "onSpectrumVisualizerEnabledChanged",
             "onRequestClearLyrics",
-            "onQueueChanged"
+            "onQueueChanged",
+            "onAudioQualityChanged",
+            "onEqualizerChanged"
         )
 
         RegisterActivityContracts {
@@ -287,12 +324,18 @@ class ExpoOrpheusModule : Module() {
 
         OnCreate {
             val context = appContext.reactContext ?: return@OnCreate
-            isModuleDestroyed = false
             cachedAppContext = context.applicationContext
+            // 模块可能在 Activity 已经退到后台时才创建，这时不会再补发后台事件
+            isAppInForeground = (context as? ReactContext)?.let { it.lifecycleState == LifecycleState.RESUMED } ?: true
             GeneralStorage.initialize(context)
-            LoudnessStorage.initialize(context)
             TrackAudioEffectStorage.initialize(context)
+            GeneralStorage.restoreEqualizerConfigToHolder()
+            updateSpectrumCapture()
+            LoudnessStorage.initialize(context)
             TrackResumeStorage.initialize(context)
+            AudioQualityStore.init(context)
+            expo.modules.orpheus.manager.DownloadQualityStore.init(context)
+            expo.modules.orpheus.manager.DolbySupport.init(context)
             expo.modules.orpheus.manager.CachedUriManager.initialize(context)
             val sessionToken = SessionToken(
                 context,
@@ -302,28 +345,140 @@ class ExpoOrpheusModule : Module() {
                 .setApplicationLooper(Looper.getMainLooper()).buildAsync()
 
 
-            OrpheusMusicService.addOnServiceReadyListener(serviceReadyListener)
+            val readyListener: (OrpheusMusicService) -> Unit = { service ->
+                mainHandler.post {
+                    if (this@ExpoOrpheusModule.player != service.player) {
+                        this@ExpoOrpheusModule.player?.removeListener(playerListener)
+                        this@ExpoOrpheusModule.player = service.player
+                        this@ExpoOrpheusModule.player?.addListener(playerListener)
+                    }
+
+                    sendEvent("onQueueChanged", emptyMap<String, Any>())
+
+                    service.statusBarLyricsManager.setStatusChangeListener(object :
+                        expo.modules.orpheus.manager.StatusBarLyricsManager.StatusChangeListener {
+                        override fun onStatusChanged() {
+                            sendEvent("onStatusBarLyricsStatusChanged", emptyMap<String, Any>())
+                        }
+                    })
+
+                    service.addTrackEventListener(object : OrpheusMusicService.TrackEventListener {
+                        override fun onTrackStarted(trackId: String, reason: Int) {
+                            sendEvent(
+                                "onTrackStarted", mapOf(
+                                    "trackId" to trackId,
+                                    "reason" to reason
+                                )
+                            )
+                        }
+
+                        override fun onTrackFinished(
+                            trackId: String,
+                            finalPosition: Double,
+                            duration: Double
+                        ) {
+                            sendEvent(
+                                "onTrackFinished", mapOf(
+                                    "trackId" to trackId,
+                                    "finalPosition" to finalPosition,
+                                    "duration" to duration
+                                )
+                            )
+                        }
+                    })
+
+                    audioQualityListener?.let { previous ->
+                        service.removeAudioQualityEventListener(previous)
+                    }
+                    val qualityListener = object : OrpheusMusicService.AudioQualityEventListener {
+                        override fun onAudioQualityChanged(info: AudioQualityInfo) {
+                            sendEvent("onAudioQualityChanged", info.toMap())
+                        }
+                    }
+                    audioQualityListener = qualityListener
+                    service.addAudioQualityEventListener(qualityListener)
+
+                    service.addLyricEventListener(object : OrpheusMusicService.LyricEventListener {
+                        override fun onLyricCleared(trackId: String) {
+                            sendEvent(
+                                "onRequestClearLyrics", mapOf(
+                                    "trackId" to trackId
+                                )
+                            )
+                        }
+                    })
+                }
+            }
 
             downloadManager = DownloadUtil.getDownloadManager(context)
             downloadManager?.addListener(downloadListener)
+            serviceReadyListener = readyListener
+            OrpheusMusicService.addOnServiceReadyListener(readyListener)
+        }
+
+        OnActivityEntersForeground {
+            mainHandler.post {
+                isAppInForeground = true
+                updateProgressRunnerState()
+            }
+        }
+
+        OnActivityEntersBackground {
+            mainHandler.post {
+                isAppInForeground = false
+                mainHandler.removeCallbacks(progressSendEventRunnable)
+            }
         }
 
         OnDestroy {
-            isModuleDestroyed = true
-            OrpheusMusicService.removeOnServiceReadyListener(serviceReadyListener)
             mainHandler.post {
                 mainHandler.removeCallbacks(progressSendEventRunnable)
                 mainHandler.removeCallbacks(progressSaveRunnable)
                 mainHandler.removeCallbacks(downloadProgressRunnable)
                 controllerFuture?.let { MediaController.releaseFuture(it) }
                 downloadManager?.removeListener(downloadListener)
-                unbindFromService()
                 player?.removeListener(playerListener)
+                audioQualityListener?.let { listener ->
+                    OrpheusMusicService.instance?.removeAudioQualityEventListener(listener)
+                }
+                audioQualityListener = null
+                serviceReadyListener?.let { OrpheusMusicService.removeOnServiceReadyListener(it) }
+                serviceReadyListener = null
                 player = null
-                spectrumCaptureRequested = false
-                spectrumManager.stop()
+                SpectrumAnalyzer.isCapturing = false
                 ioScope.cancel()
-                Log.d("Orpheus", "Destroy media controller")
+                NativeLog.info(LogTags.PLAYER, "player.module.destroyed")
+            }
+        }
+
+        AsyncFunction("getTrackAudioEffectProfile") Coroutine { trackId: String ->
+            val profile = TrackAudioEffectStorage.getProfile(trackId)
+            mapOf(
+                "volumeDb" to profile.volumeDb,
+                "vocalStrength" to profile.vocalStrength,
+            )
+        }
+
+        AsyncFunction("setTrackAudioEffectProfile") Coroutine {
+                trackId: String,
+                volumeDb: Double,
+                vocalStrength: Double ->
+            withServiceOnMainThread { service ->
+                if (service != null) {
+                    service.setTrackAudioEffectProfile(trackId, volumeDb, vocalStrength)
+                } else {
+                    TrackAudioEffectStorage.setProfile(trackId, volumeDb, vocalStrength)
+                }
+            }
+        }
+
+        AsyncFunction("resetTrackAudioEffectProfile") Coroutine { trackId: String ->
+            withServiceOnMainThread { service ->
+                if (service != null) {
+                    service.resetTrackAudioEffectProfile(trackId)
+                } else {
+                    TrackAudioEffectStorage.resetProfile(trackId)
+                }
             }
         }
 
@@ -331,13 +486,33 @@ class ExpoOrpheusModule : Module() {
             .get { GeneralStorage.isRestoreEnabled() }
             .set { enabled: Boolean -> GeneralStorage.setRestoreEnabled(enabled) }
 
+        Property("preferredBilibiliCdn")
+            .get { GeneralStorage.getPreferredBilibiliCdn() }
+            .set { preference: String -> GeneralStorage.setPreferredBilibiliCdn(preference) }
+
+        Property("preferredAudioQuality")
+            .get { GeneralStorage.getPreferredAudioQuality() }
+            .set { quality: String -> GeneralStorage.setPreferredAudioQuality(quality) }
+
         Property("loudnessNormalizationEnabled")
             .get { GeneralStorage.isLoudnessNormalizationEnabled() }
+            // 增益由音频处理器在播放线程读取开关，写入即生效
             .set { enabled: Boolean -> GeneralStorage.setLoudnessNormalizationEnabled(enabled) }
 
         Property("autoplayOnStartEnabled")
             .get { GeneralStorage.isAutoplayOnStartEnabled() }
             .set { enabled: Boolean -> GeneralStorage.setAutoplayOnStartEnabled(enabled) }
+
+        Property("isNotificationArtworkEnabled")
+            .get { GeneralStorage.isNotificationArtworkEnabled() }
+            .set { enabled: Boolean ->
+                if (GeneralStorage.isNotificationArtworkEnabled() != enabled) {
+                    GeneralStorage.setNotificationArtworkEnabled(enabled)
+                    mainHandler.post {
+                        OrpheusMusicService.instance?.refreshArtworkMetadata()
+                    }
+                }
+            }
 
         /**
          * 续播策略：0 = 不自动续播（music），1 = 逐首断点续播（podcast）。
@@ -347,16 +522,17 @@ class ExpoOrpheusModule : Module() {
             .get { TrackResumeStorage.getStrategy() }
             .set { strategy: Int -> TrackResumeStorage.setStrategy(strategy) }
 
+        // 功耗测量用的开关，重启 App 后生效
+        Property("testForceMediaCodec")
+            .get { GeneralStorage.isTestForceMediaCodec() }
+            .set { enabled: Boolean -> GeneralStorage.setTestForceMediaCodec(enabled) }
+
         Property("isSpectrumVisualizerEnabled")
             .get { GeneralStorage.isSpectrumVisualizerEnabled() }
             .set { enabled: Boolean ->
                 GeneralStorage.setSpectrumVisualizerEnabled(enabled)
                 mainHandler.post {
-                    if (enabled) {
-                        updateSpectrumManagerState()
-                    } else {
-                        spectrumManager.stop()
-                    }
+                    updateSpectrumCapture()
                     sendEvent(
                         "onSpectrumVisualizerEnabledChanged", mapOf(
                             "enabled" to GeneralStorage.isSpectrumVisualizerEnabled()
@@ -364,6 +540,9 @@ class ExpoOrpheusModule : Module() {
                     )
                 }
             }
+
+        Property("isEqualizerEnabled")
+            .get { GeneralStorage.isEqualizerEnabled() }
 
         Property("isDesktopLyricsShown")
             .get { GeneralStorage.isDesktopLyricsShown() }
@@ -428,6 +607,11 @@ class ExpoOrpheusModule : Module() {
             .get { true }
 
 
+        // JS 在原生 Sentry SDK 初始化完成后调用，补写 SDK 初始化之前产生的播放器状态
+        Function("syncTelemetry") {
+            OrpheusTelemetry.resync()
+        }
+
         Function("setBilibiliCookie") { cookie: String ->
             OrpheusConfig.bilibiliCookie = cookie
         }
@@ -479,6 +663,13 @@ class ExpoOrpheusModule : Module() {
 
         AsyncFunction("play") Coroutine { ->
             withPlayerOnMainThread { currentPlayer ->
+                if (!currentPlayer.isPlaying) {
+                    currentPlayer.currentMediaItem?.let { item ->
+                        PlaybackTracer.onPlaybackRequested(
+                            item.mediaId, item.localConfiguration?.uri?.toString(), "PLAY",
+                        )
+                    }
+                }
                 if (currentPlayer.playbackState == Player.STATE_ENDED) {
                     currentPlayer.seekTo(0)
                 }
@@ -665,23 +856,27 @@ class ExpoOrpheusModule : Module() {
         }
 
         AsyncFunction("getQueue") Coroutine { ->
-            val items = withServiceAndPlayerOnMainThread { service, currentPlayer ->
-                // When shuffle is enabled, return items in the logical playback (shuffle traversal)
-                // order so the UI displays what will actually be played next.
-                val traversal = if (service.shuffleManager.isEnabled) {
-                    service.shuffleManager.getTraversalOrder()
-                } else {
-                    null
-                }
+            getQueueItemsInPlayOrder().map(::mediaItemToTrackRecord)
+        }
 
-                if (traversal != null) {
-                    traversal.map { physicalIdx -> currentPlayer.getMediaItemAt(physicalIdx) }
-                } else {
-                    List(currentPlayer.mediaItemCount) { index -> currentPlayer.getMediaItemAt(index) }
+        // 大队列时逐个对象转换成 JS 值非常慢，直接拼接每首已有的 track_json，由 JS 侧 JSON.parse
+        AsyncFunction("getQueueJsonInternal") Coroutine { ->
+            val items = getQueueItemsInPlayOrder()
+            buildString {
+                append('[')
+                items.forEachIndexed { index, item ->
+                    if (index > 0) append(',')
+                    append(
+                        item.mediaMetadata.extras?.getString("track_json")
+                            ?: json.encodeToString(mediaItemToTrackRecord(item))
+                    )
                 }
+                append(']')
             }
+        }
 
-            items.map(::mediaItemToTrackRecord)
+        AsyncFunction("getQueueSize") Coroutine { ->
+            withPlayerOnMainThread { it.mediaItemCount }
         }
 
         AsyncFunction("reverseRemainingQueue") Coroutine { ->
@@ -727,42 +922,12 @@ class ExpoOrpheusModule : Module() {
         }
 
         AsyncFunction("addToEnd") Coroutine { tracks: List<TrackRecord>, startFromId: String?, clearQueue: Boolean? ->
-            val context = appContext.reactContext
-            withServiceAndPlayerOnMainThread { service, currentPlayer ->
-                if (clearQueue == true) {
-                    // 替换队列前先保存旧音频断点
-                    service.saveCurrentResumeRecord()
-                    currentPlayer.clearMediaItems()
-                }
+            addTracksToEnd(tracks, startFromId, clearQueue)
+        }
 
-                val existingIds = (0 until currentPlayer.mediaItemCount)
-                    .mapTo(mutableSetOf()) { index -> currentPlayer.getMediaItemAt(index).mediaId }
-                val uniqueTracks = tracks.filter { track -> existingIds.add(track.id) }
-                val mediaItems = uniqueTracks.map { track -> track.toMediaItem(context) }
-                currentPlayer.addMediaItems(mediaItems)
-
-                if (!startFromId.isNullOrEmpty()) {
-                    var targetIndex = C.INDEX_UNSET
-                    for (index in 0 until currentPlayer.mediaItemCount) {
-                        if (currentPlayer.getMediaItemAt(index).mediaId == startFromId) {
-                            targetIndex = index
-                            break
-                        }
-                    }
-
-                    if (targetIndex != C.INDEX_UNSET) {
-                        currentPlayer.seekTo(targetIndex, C.TIME_UNSET)
-                        currentPlayer.prepare()
-                        currentPlayer.play()
-
-                        return@withServiceAndPlayerOnMainThread
-                    }
-                }
-
-                if (currentPlayer.playbackState == Player.STATE_IDLE) {
-                    currentPlayer.prepare()
-                }
-            }
+        // 与 addToEnd 相同，但曲目以 JSON 字符串传入，避免逐个对象转换参数
+        AsyncFunction("addToEndJsonInternal") Coroutine { tracksJson: String, startFromId: String?, clearQueue: Boolean? ->
+            addTracksToEnd(json.decodeFromString<List<TrackRecord>>(tracksJson), startFromId, clearQueue)
         }
 
         AsyncFunction("playNext") Coroutine { track: TrackRecord ->
@@ -815,7 +980,11 @@ class ExpoOrpheusModule : Module() {
 
         AsyncFunction("downloadTrack") { track: TrackRecord ->
             val context = appContext.reactContext ?: return@AsyncFunction
-            val downloadRequest = DownloadRequest.Builder(track.id, track.url.toUri())
+            val downloadRequest = DownloadRequest.Builder(
+                track.id,
+                DownloadUtil.downloadRequestUriOf(track.url)
+            )
+                .setCustomCacheKey(DownloadUtil.downloadCacheKeyOf(track.url))
                 .setData(json.encodeToString(track).toByteArray())
                 .build()
 
@@ -830,7 +999,11 @@ class ExpoOrpheusModule : Module() {
         AsyncFunction("multiDownload") { tracks: List<TrackRecord> ->
             val context = appContext.reactContext ?: return@AsyncFunction
             tracks.forEach { track ->
-                val downloadRequest = DownloadRequest.Builder(track.id, track.url.toUri())
+                val downloadRequest = DownloadRequest.Builder(
+                    track.id,
+                    DownloadUtil.downloadRequestUriOf(track.url)
+                )
+                    .setCustomCacheKey(DownloadUtil.downloadCacheKeyOf(track.url))
                     .setData(json.encodeToString(track).toByteArray())
                     .build()
                 DownloadService.sendAddDownload(
@@ -856,7 +1029,20 @@ class ExpoOrpheusModule : Module() {
 
         AsyncFunction("retryDownload") { track: TrackRecord ->
             val context = appContext.reactContext ?: return@AsyncFunction
-            val downloadRequest = DownloadRequest.Builder(track.id, track.url.toUri())
+            // 沿用原下载的档位，否则续传会把两档的字节拼进同一个下载缓存
+            // 读索引失败时不能当成「没有旧任务」去用当前音质，直接报错，旧缓存原样留着
+            val previousRequest = try {
+                DownloadUtil.getDownloadManager(context).downloadIndex.getDownload(track.id)?.request
+            } catch (e: IOException) {
+                throw CodedException("ERR_DOWNLOAD_INDEX", "读取原下载任务失败，请稍后重试", e)
+            }
+            val requestUri = if (previousRequest != null) {
+                DownloadUtil.downloadRetryUriOf(track.url, previousRequest.uri)
+            } else {
+                DownloadUtil.downloadRequestUriOf(track.url)
+            }
+            val downloadRequest = DownloadRequest.Builder(track.id, requestUri)
+                .setCustomCacheKey(DownloadUtil.downloadCacheKeyOf(track.url))
                 .setData(json.encodeToString(track).toByteArray())
                 .build()
             DownloadService.sendAddDownload(
@@ -919,6 +1105,13 @@ class ExpoOrpheusModule : Module() {
         AsyncFunction("clearPlaybackCache") Coroutine { ->
             val context = cachedAppContext ?: error("Orpheus application context is unavailable")
             withContext(Dispatchers.IO) { DownloadCache.clearLruCache(context) }
+            // 正在播放的这首和已经预加载的下一首仍在用锁定的数据源，保留它们的记录，
+            // 否则切到它们时音质面板会变成「未确认」
+            val keepUris = withServiceOnMainThread { service ->
+                service?.activePlaybackUris() ?: emptySet()
+            }
+            AudioQualityStore.clearAll(keepUris = keepUris)
+            DownloadUtil.clearPinnedPlaybackQualities(keep = keepUris)
         }
 
         AsyncFunction("getDownloads") {
@@ -1026,7 +1219,7 @@ class ExpoOrpheusModule : Module() {
                             pendingList.add(PendingCover(trackId, artwork))
                         }
                     } catch (e: Exception) {
-                        Log.e("Orpheus", "Failed to parse track for cover: ${e.message}")
+                        NativeLog.warning(LogTags.COVER, "cover.track.parse_failed", mapOf("track.id" to trackId), e)
                     }
                 }
             } finally {
@@ -1043,7 +1236,7 @@ class ExpoOrpheusModule : Module() {
                         CoverDownloadManager.downloadCover(context, item.trackId, item.artworkUrl)
                         "success"
                     } catch (e: Exception) {
-                        Log.e("Orpheus", "Cover download failed for ${item.trackId}: ${e.message}")
+                        NativeLog.warning(LogTags.COVER, "cover.download.failed", mapOf("track.id" to item.trackId), e)
                         "failed"
                     }
                     sendEvent(
@@ -1139,6 +1332,10 @@ class ExpoOrpheusModule : Module() {
             withServiceOnMainThread { it?.floatingLyricsManager?.hide() }
         }
 
+        AsyncFunction("setDesktopLyricsSuppressed") Coroutine { suppressed: Boolean ->
+            withServiceOnMainThread { it?.floatingLyricsManager?.setSuppressed(suppressed) }
+        }
+
         AsyncFunction("setLyricsInternal") Coroutine { lyricsJson: String, consumerIds: List<String> ->
             submitLyricsInternal(lyricsJson, resolveLyricsConsumers(consumerIds))
         }
@@ -1152,38 +1349,7 @@ class ExpoOrpheusModule : Module() {
         }
 
         AsyncFunction("setPlaybackSpeed") Coroutine { speed: Float ->
-            withPlayerOnMainThread { it.setPlaybackSpeed(speed) }
-        }
-
-        AsyncFunction("getTrackAudioEffectProfile") Coroutine { trackId: String ->
-            val profile = TrackAudioEffectStorage.getProfile(trackId)
-            mapOf(
-                "volumeDb" to profile.volumeDb,
-                "vocalStrength" to profile.vocalStrength,
-            )
-        }
-
-        AsyncFunction("setTrackAudioEffectProfile") Coroutine {
-                trackId: String,
-                volumeDb: Double,
-                vocalStrength: Double ->
-            withServiceOnMainThread { service ->
-                if (service != null) {
-                    service.setTrackAudioEffectProfile(trackId, volumeDb, vocalStrength)
-                } else {
-                    TrackAudioEffectStorage.setProfile(trackId, volumeDb, vocalStrength)
-                }
-            }
-        }
-
-        AsyncFunction("resetTrackAudioEffectProfile") Coroutine { trackId: String ->
-            withServiceOnMainThread { service ->
-                if (service != null) {
-                    service.resetTrackAudioEffectProfile(trackId)
-                } else {
-                    TrackAudioEffectStorage.resetProfile(trackId)
-                }
-            }
+            withServiceAndPlayerOnMainThread { service, _ -> service.setPlaybackSpeed(speed) }
         }
 
         AsyncFunction("selectDirectory") Coroutine { ->
@@ -1191,7 +1357,7 @@ class ExpoOrpheusModule : Module() {
             val uriString = try {
                 directoryPickerLauncher.launch("")
             } catch (e: Exception) {
-                Log.e("Orpheus", "Directory picker launch failed (framework race condition): ${e.message}")
+                NativeLog.warning(LogTags.EXPORT, "export.directory_picker.launch_failed", error = e)
                 null
             }
             if (uriString != null) {
@@ -1202,7 +1368,7 @@ class ExpoOrpheusModule : Module() {
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     )
                 } catch (e: Exception) {
-                    Log.e("Orpheus", "Failed to take persistable URI permission: ${e.message}")
+                    NativeLog.warning(LogTags.EXPORT, "export.directory_picker.permission_failed", error = e)
                 }
             }
             uriString
@@ -1217,13 +1383,157 @@ class ExpoOrpheusModule : Module() {
             withPlayerOnMainThread { it.playbackParameters.speed }
         }
 
+        AsyncFunction("getCurrentAudioQuality") Coroutine { ->
+            withServiceOnMainThread { service -> service?.getCurrentAudioQuality() }
+        }
+
+        AsyncFunction("getDolbySupport") {
+            expo.modules.orpheus.manager.DolbySupport.current().toMap()
+        }
+
+        AsyncFunction("reloadCurrentTrackForQualityChange") Coroutine { ->
+            withServiceOnMainThread { service ->
+                service?.reloadCurrentTrackForQualityChange()
+                    ?: mapOf("reloaded" to false, "reason" to "no_track")
+            }
+        }
+
         Function("getLruCachedUris") { uris: List<String> ->
             try {
-                uris.filter { uri ->
-                    expo.modules.orpheus.manager.CachedUriManager.isFullyCached(uri)
-                }
+                DownloadUtil.filterFullyCachedForPlayback(uris)
             } catch (e: Exception) {
+                NativeLog.warning(LogTags.PLAYER, "player.cache.list_failed", error = e)
                 emptyList<String>()
+            }
+        }
+
+        /** 音频调试页使用：返回按分组整理好的调试信息（均为可直接展示的字符串） */
+        AsyncFunction("getAudioDebugInfo") Coroutine { ->
+            withServiceAndPlayerOnMainThread { service, _ ->
+                val exoPlayer = service.player ?: return@withServiceAndPlayerOnMainThread emptyList()
+                service.audioDebugTracker?.snapshot(service, exoPlayer) ?: emptyList()
+            }
+        }
+
+        Function("isSpectrumPassthrough") {
+            SpectrumAnalyzer.isPassthrough
+        }
+
+        AsyncFunction("getEqualizerSettings") {
+            buildEqualizerSettingsMap()
+        }
+
+        // 以下写入都只改动自己负责的字段，其余字段以原生当前状态为准，避免 JS 端的旧快照覆盖并发写入
+        AsyncFunction("setEqualizerEnabled") { enabled: Boolean ->
+            applyEqualizerSettings { state ->
+                EqualizerUpdate(
+                    enabled = enabled,
+                    preampDb = state.preampDb,
+                    limiterEnabled = state.limiterEnabled,
+                    gainsDb = state.copyOfGains(),
+                    activePresetId = GeneralStorage.getEqualizerConfig().activePresetId,
+                )
+            }
+        }
+
+        AsyncFunction("applyEqualizerPreset") { presetId: String, preampDb: Double, gainsDb: List<Double> ->
+            applyEqualizerSettings { state ->
+                EqualizerUpdate(
+                    enabled = state.enabled,
+                    preampDb = preampDb.toFloat(),
+                    limiterEnabled = state.limiterEnabled,
+                    gainsDb = toEqualizerGains(gainsDb),
+                    activePresetId = presetId,
+                )
+            }
+        }
+
+        AsyncFunction("clearEqualizerActivePreset") { presetId: String ->
+            applyEqualizerSettings { state ->
+                val current = GeneralStorage.getEqualizerConfig().activePresetId
+                EqualizerUpdate(
+                    enabled = state.enabled,
+                    preampDb = state.preampDb,
+                    limiterEnabled = state.limiterEnabled,
+                    gainsDb = state.copyOfGains(),
+                    // 只有仍指向被删除的预设时才清掉，期间切到别的预设则保持不变
+                    activePresetId = current.takeIf { it != presetId },
+                )
+            }
+        }
+
+        AsyncFunction("setEqualizerBandGain") { bandIndex: Int, gainDb: Double ->
+            if (bandIndex !in 0 until EQ_BAND_COUNT) {
+                buildEqualizerSettingsMap()
+            } else {
+                applyEqualizerSettings { state ->
+                    val gains = state.copyOfGains()
+                    val requested = sanitizeEqGain(gainDb.toFloat())
+                    val unchanged = gains[bandIndex] == requested
+                    gains[bandIndex] = requested
+                    EqualizerUpdate(
+                        enabled = state.enabled,
+                        preampDb = state.preampDb,
+                        limiterEnabled = state.limiterEnabled,
+                        gainsDb = gains,
+                        activePresetId =
+                            if (unchanged) GeneralStorage.getEqualizerConfig().activePresetId else null,
+                    )
+                }
+            }
+        }
+
+        AsyncFunction("setEqualizerPreamp") { preampDb: Double ->
+            applyEqualizerSettings { state ->
+                val requested = sanitizeEqGain(preampDb.toFloat())
+                EqualizerUpdate(
+                    enabled = state.enabled,
+                    preampDb = requested,
+                    limiterEnabled = state.limiterEnabled,
+                    gainsDb = state.copyOfGains(),
+                    activePresetId =
+                        if (state.preampDb == requested) {
+                            GeneralStorage.getEqualizerConfig().activePresetId
+                        } else {
+                            null
+                        },
+                )
+            }
+        }
+
+        AsyncFunction("setEqualizerLimiterEnabled") { enabled: Boolean ->
+            applyEqualizerSettings { state ->
+                EqualizerUpdate(
+                    enabled = state.enabled,
+                    preampDb = state.preampDb,
+                    limiterEnabled = enabled,
+                    gainsDb = state.copyOfGains(),
+                    activePresetId = GeneralStorage.getEqualizerConfig().activePresetId,
+                )
+            }
+        }
+
+        AsyncFunction("resetEqualizer") {
+            applyEqualizerSettings { state ->
+                EqualizerUpdate(
+                    enabled = state.enabled,
+                    preampDb = 0f,
+                    limiterEnabled = state.limiterEnabled,
+                    gainsDb = FloatArray(EQ_BAND_COUNT),
+                    activePresetId = "flat",
+                )
+            }
+        }
+
+        AsyncFunction("getCustomEqualizerPresetsJson") {
+            GeneralStorage.getCustomEqualizerPresetsJson()
+        }
+
+        AsyncFunction("setCustomEqualizerPresetsJson") { presetsJson: String ->
+            synchronized(equalizerLock) {
+                GeneralStorage.setCustomEqualizerPresetsJson(presetsJson)
+                runCatching { sendEvent("onEqualizerChanged", buildEqualizerSettingsMap()) }
+                Unit
             }
         }
 
@@ -1233,41 +1543,33 @@ class ExpoOrpheusModule : Module() {
                 tempBuffer = FloatArray(size)
             }
             val buffer = tempBuffer!!
-            spectrumManager.getSpectrumData(buffer)
+            SpectrumAnalyzer.getSpectrumData(buffer)
 
             val byteBuffer = destination.toDirectBuffer()
             byteBuffer.order(java.nio.ByteOrder.nativeOrder())
             byteBuffer.asFloatBuffer().put(buffer)
         }
 
-        Function("setSpectrumCaptureEnabled") { enabled: Boolean ->
-            mainHandler.post {
-                spectrumCaptureRequested = enabled
-                updateSpectrumManagerState()
-            }
-        }
-
-        Function("setAppForeground") { foreground: Boolean ->
-            mainHandler.post {
-                isAppForeground = foreground
-                updateSpectrumManagerState()
-                updateProgressRunnerState()
-            }
-        }
-
         Function("exportData") {
-            val playerQueue = GeneralStorage.exportConfig()
+            val playerQueue = synchronized(equalizerLock) { GeneralStorage.exportConfig() }
             val loudness = LoudnessStorage.exportAll()
-            mapOf("playerQueue" to playerQueue, "loudness" to loudness)
+            val loudnessTruePeak = LoudnessStorage.exportTruePeaks()
+            mapOf("playerQueue" to playerQueue, "loudness" to loudness, "loudnessTruePeak" to loudnessTruePeak)
         }
 
         @Suppress("UNCHECKED_CAST")
         Function("importData") { data: Map<String, Any> ->
             val playerQueue = (data["playerQueue"] as? Map<String, Any>) ?: emptyMap()
             val loudness = (data["loudness"] as? Map<String, Any>) ?: emptyMap()
-            GeneralStorage.importConfig(playerQueue)
+            synchronized(equalizerLock) {
+                GeneralStorage.importConfig(playerQueue)
+                runCatching { sendEvent("onEqualizerChanged", buildEqualizerSettingsMap()) }
+            }
             loudness.forEach { (key, value) ->
                 LoudnessStorage.setLoudnessData(key, (value as Number).toDouble())
+            }
+            (data["loudnessTruePeak"] as? Map<String, Any>)?.forEach { (key, value) ->
+                LoudnessStorage.setTruePeak(key, (value as Number).toDouble())
             }
         }
     }
@@ -1289,7 +1591,14 @@ class ExpoOrpheusModule : Module() {
             try {
                 record.track = json.decodeFromString<TrackRecord>(trackJson)
             } catch (e: Exception) {
-                e.printStackTrace()
+                NativeLog.warning(
+                    LogTags.DOWNLOAD,
+                    "download.track.parse_failed",
+                    mapOf(
+                        "download.id" to download.request.id,
+                    ),
+                    e,
+                )
             }
         }
         return record
@@ -1314,6 +1623,7 @@ class ExpoOrpheusModule : Module() {
             download: Download,
             finalException: Exception?
         ) {
+            logDownloadChange(download, finalException)
             sendEvent("onDownloadUpdated", getDownloadEventPayload(download))
             updateDownloadProgressRunnerState()
 
@@ -1333,9 +1643,61 @@ class ExpoOrpheusModule : Module() {
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("Orpheus", "Failed to trigger cover download: ${e.message}")
+                    NativeLog.warning(
+                        LogTags.COVER,
+                        "cover.download.trigger_failed",
+                        mapOf(
+                            "download.id" to download.request.id,
+                        ),
+                        e,
+                    )
                 }
             }
+        }
+
+        override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+            NativeLog.info(LogTags.DOWNLOAD, "download.removed", mapOf("download.id" to download.request.id))
+        }
+    }
+
+    /** 下载进度不在这里打：onDownloadChanged 只在状态变化时回调，进度由轮询发给 JS */
+    private fun logDownloadChange(download: Download, finalException: Exception?) {
+        val state = when (download.state) {
+            Download.STATE_QUEUED -> "QUEUED"
+            Download.STATE_STOPPED -> "STOPPED"
+            Download.STATE_DOWNLOADING -> "DOWNLOADING"
+            Download.STATE_COMPLETED -> "COMPLETED"
+            Download.STATE_FAILED -> "FAILED"
+            Download.STATE_REMOVING -> "REMOVING"
+            Download.STATE_RESTARTING -> "RESTARTING"
+            else -> download.state.toString()
+        }
+        if (download.state == Download.STATE_FAILED) {
+            NativeLog.error(
+                LogTags.DOWNLOAD,
+                "download.state.failed",
+                mapOf(
+                    "download.id" to download.request.id,
+                    "download.state" to state,
+                    "download.bytes_downloaded" to download.bytesDownloaded,
+                    "download.content_length_bytes" to download.contentLength,
+                    "download.stop_reason" to download.stopReason,
+                    "download.failure_reason" to download.failureReason,
+                ),
+                finalException,
+            )
+        } else {
+            NativeLog.info(
+                LogTags.DOWNLOAD,
+                "download.state.changed",
+                mapOf(
+                    "download.id" to download.request.id,
+                    "download.state" to state,
+                    "download.bytes_downloaded" to download.bytesDownloaded,
+                    "download.content_length_bytes" to download.contentLength,
+                    "download.stop_reason" to download.stopReason,
+                ),
+            )
         }
     }
 
@@ -1369,7 +1731,7 @@ class ExpoOrpheusModule : Module() {
         override fun run() {
             val p = player ?: return
 
-            if (isAppForeground && p.isPlaying && p.playbackState == Player.STATE_READY) {
+            if (p.isPlaying) {
                 val currentMs = p.currentPosition
                 val durationMs = p.duration
 
@@ -1380,9 +1742,9 @@ class ExpoOrpheusModule : Module() {
                         "buffered" to p.bufferedPosition / 1000.0
                     )
                 )
-
-                mainHandler.postDelayed(this, 200)
             }
+
+            mainHandler.postDelayed(this, 200)
         }
     }
 
@@ -1395,58 +1757,18 @@ class ExpoOrpheusModule : Module() {
 
     private fun updateProgressRunnerState() {
         val p = player
-        mainHandler.removeCallbacks(progressSendEventRunnable)
-        mainHandler.removeCallbacks(progressSaveRunnable)
-
-        // Position persistence continues in the background so playback recovery remains accurate.
+        // 如果正在播放且状态是 READY，则开始轮询
         if (p != null && p.isPlaying && p.playbackState == Player.STATE_READY) {
+            mainHandler.removeCallbacks(progressSendEventRunnable)
+            mainHandler.removeCallbacks(progressSaveRunnable)
             mainHandler.post(progressSaveRunnable)
-            if (isAppForeground) {
+            if (isAppInForeground) {
                 mainHandler.post(progressSendEventRunnable)
             }
-        }
-    }
-
-    private fun updateSpectrumManagerState() {
-        val p = player
-        if (
-            spectrumCaptureRequested &&
-            GeneralStorage.isSpectrumVisualizerEnabled() &&
-            isAppForeground &&
-            p?.isPlaying == true &&
-            p.audioSessionId != C.AUDIO_SESSION_ID_UNSET
-        ) {
-            spectrumManager.start(p.audioSessionId)
         } else {
-            spectrumManager.stop()
+            mainHandler.removeCallbacks(progressSendEventRunnable)
+            mainHandler.removeCallbacks(progressSaveRunnable)
         }
-    }
-
-    private fun bindToService(service: OrpheusMusicService) {
-        if (boundService !== service) {
-            unbindFromService()
-            boundService = service
-            service.statusBarLyricsManager.setStatusChangeListener(statusChangeListener)
-            service.addTrackEventListener(trackEventListener)
-            service.addLyricEventListener(lyricEventListener)
-        }
-
-        if (player !== service.player) {
-            player?.removeListener(playerListener)
-            player = service.player
-            player?.addListener(playerListener)
-            updateProgressRunnerState()
-            updateSpectrumManagerState()
-        }
-    }
-
-    private fun unbindFromService() {
-        boundService?.let { service ->
-            service.statusBarLyricsManager.removeStatusChangeListener(statusChangeListener)
-            service.removeTrackEventListener(trackEventListener)
-            service.removeLyricEventListener(lyricEventListener)
-        }
-        boundService = null
     }
 
     private fun mediaItemToTrackRecord(item: MediaItem): TrackRecord {
@@ -1457,7 +1779,7 @@ class ExpoOrpheusModule : Module() {
             try {
                 return json.decodeFromString(trackJson)
             } catch (e: Exception) {
-                e.printStackTrace()
+                NativeLog.warning(LogTags.PLAYER, "player.track.parse_failed", mapOf("track.id" to item.mediaId), e)
             }
         }
 
@@ -1514,6 +1836,58 @@ class ExpoOrpheusModule : Module() {
         }
     }
 
+    private suspend fun addTracksToEnd(tracks: List<TrackRecord>, startFromId: String?, clearQueue: Boolean?) {
+        val context = appContext.reactContext
+        withServiceAndPlayerOnMainThread { service, currentPlayer ->
+            if (clearQueue == true) {
+                // 替换队列前先保存旧音频断点
+                service.saveCurrentResumeRecord()
+                currentPlayer.clearMediaItems()
+            }
+            val initialSize = currentPlayer.mediaItemCount
+            val existingIds = (0 until initialSize)
+                .mapTo(HashSet()) { currentPlayer.getMediaItemAt(it).mediaId }
+            val mediaItems = tracks.filter { existingIds.add(it.id) }.map { it.toMediaItem(context) }
+            val existingIndex = (0 until initialSize)
+                .firstOrNull { currentPlayer.getMediaItemAt(it).mediaId == startFromId }
+            val addedIndex = mediaItems.indexOfFirst { it.mediaId == startFromId }
+            val targetIndex = existingIndex ?: addedIndex.takeIf { it >= 0 }?.plus(initialSize)
+            if (targetIndex != null) {
+                val item = if (existingIndex != null) currentPlayer.getMediaItemAt(existingIndex) else mediaItems[addedIndex]
+                PlaybackTracer.onPlaybackRequested(
+                    item.mediaId, item.localConfiguration?.uri?.toString(), "SEEK",
+                )
+            }
+            currentPlayer.addMediaItems(mediaItems)
+            if (targetIndex != null) {
+                currentPlayer.seekTo(targetIndex, C.TIME_UNSET)
+                currentPlayer.prepare()
+                currentPlayer.play()
+                return@withServiceAndPlayerOnMainThread
+            }
+
+            if (currentPlayer.playbackState == Player.STATE_IDLE) {
+                currentPlayer.prepare()
+            }
+        }
+    }
+
+    /** 随机播放开启时按随机遍历顺序返回，让 UI 看到实际接下来会播放的顺序 */
+    private suspend fun getQueueItemsInPlayOrder(): List<MediaItem> =
+        withServiceAndPlayerOnMainThread { service, currentPlayer ->
+            val traversal = if (service.shuffleManager.isEnabled) {
+                service.shuffleManager.getTraversalOrder()
+            } else {
+                null
+            }
+
+            if (traversal != null) {
+                traversal.map { physicalIdx -> currentPlayer.getMediaItemAt(physicalIdx) }
+            } else {
+                List(currentPlayer.mediaItemCount) { index -> currentPlayer.getMediaItemAt(index) }
+            }
+        }
+
     private suspend fun <T> withPlayerOnMainThread(block: (Player) -> T): T {
         awaitController()
         return withContext(Dispatchers.Main.immediate) {
@@ -1550,9 +1924,12 @@ class ExpoOrpheusModule : Module() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(
-                "OrpheusLyrics",
-                "[Module] submitLyrics failed consumers=${consumers.joinToString()} reason=${e.message}",
+            NativeLog.error(
+                LogTags.LYRICS,
+                "lyrics.submit.failed",
+                mapOf(
+                    "lyrics.consumers" to consumers.joinToString(),
+                ),
                 e,
             )
         }
@@ -1563,7 +1940,13 @@ class ExpoOrpheusModule : Module() {
 
         val resolved = consumerIds.mapNotNull { LyricsConsumer.fromIdentifier(it) }.toSet()
         if (resolved.isEmpty()) {
-            Log.w("OrpheusLyrics", "[Module] No valid consumers resolved from $consumerIds")
+            NativeLog.warning(
+                LogTags.LYRICS,
+                "lyrics.consumers.empty",
+                mapOf(
+                    "lyrics.consumers" to consumerIds.joinToString(),
+                ),
+            )
         }
         return resolved
     }

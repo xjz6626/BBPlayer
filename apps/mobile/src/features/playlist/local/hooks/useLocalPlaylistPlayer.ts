@@ -4,6 +4,7 @@ import type { MMKV } from 'react-native-mmkv'
 import { useMMKVBoolean } from 'react-native-mmkv'
 
 import { alert } from '@/components/modals/AlertModal'
+import { type PlaylistSort, sortTracks } from '@/features/playlist/local/sort'
 import { playlistService } from '@/lib/services/playlistService'
 import type { Track } from '@/types/core/media'
 import { toastAndLogError } from '@/utils/error-handling'
@@ -18,6 +19,7 @@ export function useLocalPlaylistPlayer(
 	playlistId: number,
 	isOffline?: boolean,
 	playableOfflineKeys?: Set<string>,
+	sort?: PlaylistSort,
 ) {
 	const [ignoreAlertReplacePlaylist, setIgnoreAlertReplacePlaylist] =
 		useMMKVBoolean('ignore_alert_replace_playlist', storage as MMKV)
@@ -25,13 +27,19 @@ export function useLocalPlaylistPlayer(
 	const playAll = useCallback(
 		async (startFromId?: string) => {
 			const tracksResult = await playlistService.getPlaylistTracks(playlistId)
+
 			if (tracksResult.isErr()) {
 				toastAndLogError('获取播放列表内容失败', tracksResult.error, SCOPE)
+
 				return
 			}
+
 			let tracks = tracksResult.value.filter((item) =>
 				item.source === 'bilibili' ? item.bilibiliMetadata.videoIsValid : true,
 			)
+
+			// 播放队列跟随页面上的展示顺序
+			if (sort) tracks = sortTracks(tracks, sort)
 
 			if (isOffline) {
 				const originalLength = tracks.length
@@ -43,7 +51,9 @@ export function useLocalPlaylistPlayer(
 						keys.add(track.uniqueKey)
 						continue
 					}
+
 					const uri = getInternalPlayUri(track)
+
 					if (uri) {
 						urisToCheck.push({ uniqueKey: track.uniqueKey, uri })
 					}
@@ -52,6 +62,7 @@ export function useLocalPlaylistPlayer(
 				const validUris = new Set(
 					Orpheus.getLruCachedUris(urisToCheck.map((u) => u.uri)),
 				)
+
 				const downloadStatus = await Orpheus.getDownloadStatusByIds(
 					urisToCheck.map((u) => u.uniqueKey),
 				)
@@ -69,8 +80,10 @@ export function useLocalPlaylistPlayer(
 
 				if (tracks.length === 0) {
 					toast.show('当前离线，没有可播放的已缓存歌曲')
+
 					return
 				}
+
 				if (tracks.length < originalLength) {
 					toast.show('当前离线，仅添加可播放的已缓存歌曲到播放队列')
 				}
@@ -93,7 +106,7 @@ export function useLocalPlaylistPlayer(
 				toastAndLogError('播放全部失败', error, SCOPE)
 			}
 		},
-		[playlistId, isOffline],
+		[playlistId, isOffline, sort],
 	)
 
 	const handleTrackPress = useCallback(
@@ -104,8 +117,10 @@ export function useLocalPlaylistPlayer(
 				!playableOfflineKeys.has(track.uniqueKey)
 			) {
 				toast.show('当前无网络，无法播放，请检查网络设置')
+
 				return
 			}
+
 			if (!ignoreAlertReplacePlaylist) {
 				alert(
 					'替换播放列表',
@@ -122,8 +137,10 @@ export function useLocalPlaylistPlayer(
 					],
 					{ cancelable: true },
 				)
+
 				return
 			}
+
 			void playAll(track.uniqueKey)
 		},
 		[

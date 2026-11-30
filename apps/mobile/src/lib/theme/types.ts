@@ -10,6 +10,7 @@ export interface SkinTabIconUrls {
 const skinAssetIdentity = (url: string | null): string | null => {
 	if (!url) return null
 	const withoutQueryOrFragment = url.trim().split(/[?#]/, 1)[0]
+
 	return withoutQueryOrFragment.replace(/^[a-z][a-z\d+.-]*:\/\/[^/]+/i, '')
 }
 
@@ -24,9 +25,11 @@ export const resolveLibraryTabIconUrls = (
 	const channelSelected = skinAssetIdentity(skin.tail_icon_selected_channel)
 	const dynamicDefault = skinAssetIdentity(skin.tail_icon_dynamic)
 	const dynamicSelected = skinAssetIdentity(skin.tail_icon_selected_dynamic)
+
 	const iconsCollide =
 		(channelDefault !== null && channelDefault === dynamicDefault) ||
 		(channelSelected !== null && channelSelected === dynamicSelected)
+
 	const hasShopPair = Boolean(
 		skin.tail_icon_shop && skin.tail_icon_selected_shop,
 	)

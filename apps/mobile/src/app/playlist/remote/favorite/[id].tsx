@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Appbar, useTheme } from 'react-native-paper'
 
+import PlaylistDetailLayout from '@/components/layout/PlaylistDetailLayout'
 import ThemedRefreshControl, {
 	ThemedRefreshListHeader,
 } from '@/components/theme/ThemedRefreshControl'
@@ -67,6 +68,7 @@ export default function FavoritePage() {
 	const linkedPlaylistId = useCheckLinkedToPlaylist(Number(id), 'favorite')
 
 	const { selected, selectMode, toggle, enterSelectMode } = useTrackSelection()
+
 	const selection = useMemo(
 		() => ({
 			active: selectMode,
@@ -76,6 +78,7 @@ export default function FavoritePage() {
 		}),
 		[selectMode, selected, toggle, enterSelectMode],
 	)
+
 	const openModal = useModalStore((state) => state.open)
 
 	const { listRef, handleDoubleTap } = useDoubleTapScrollToTop()
@@ -89,6 +92,7 @@ export default function FavoritePage() {
 		hasNextPage,
 		isFetchingNextPage,
 	} = useInfiniteFavoriteList(Number(id))
+
 	const tracks = useMemo(() => {
 		return (
 			favoriteData?.pages
@@ -103,6 +107,7 @@ export default function FavoritePage() {
 			onError: () => void 0,
 		},
 	)
+
 	const {
 		backgroundColor,
 		primaryButtonColor,
@@ -118,17 +123,21 @@ export default function FavoritePage() {
 	const handleSync = useCallback(() => {
 		if (favoriteData?.pages.flatMap((page) => page.medias).length === 0) {
 			toast.info('收藏夹为空，无需同步')
+
 			return
 		}
 
 		const { expandMultiPageOnSync } = useAppStore.getState().settings
+
 		if (expandMultiPageOnSync === null) {
 			openModal('SyncOptions', {
 				favoriteId: Number(id),
 				shouldRedirectToLocalPlaylist: true,
 			})
+
 			return
 		}
+
 		openModal(
 			'PlaylistSyncProgress',
 			{
@@ -190,11 +199,14 @@ export default function FavoritePage() {
 				{selectMode ? (
 					<>
 						<Appbar.Action
+							testID='remote-playlist-batch-add'
 							icon='playlist-plus'
 							onPress={() => {
 								const payloads = []
+
 								for (const selectedId of selected) {
 									const track = tracks.find((t) => t.id === selectedId)
+
 									if (track) {
 										payloads.push({
 											track: track as Track,
@@ -202,6 +214,7 @@ export default function FavoritePage() {
 										})
 									}
 								}
+
 								openModal('BatchAddTracksToLocalPlaylist', {
 									payloads,
 								})
@@ -213,56 +226,59 @@ export default function FavoritePage() {
 				)}
 			</Appbar.Header>
 
-			<View style={styles.listContainer}>
-				<TrackList
-					listRef={listRef}
-					tracks={tracks}
-					playTrack={playTrack}
-					trackMenuItems={trackMenuItems}
-					selection={selection}
-					ListHeaderComponent={
-						<ThemedRefreshListHeader refreshing={refreshing}>
-							<PlaylistHeader
-								cover={coverRef ?? undefined}
-								title={favoriteData.pages[0].info.title}
-								subtitles={`${favoriteData.pages[0].info.upper.name}\u2009•\u2009${favoriteData.pages[0].info.media_count}\u2009首歌曲`}
-								description={favoriteData.pages[0].info.intro}
-								onClickMainButton={handleSync}
-								mainButtonIcon={'sync'}
-								linkedPlaylistId={linkedPlaylistId}
-								id={id}
-								primaryButtonColor={primaryButtonColor}
-								primaryButtonTextColor={primaryButtonTextColor}
-								secondaryButtonContainerColor={secondaryButtonContainerColor}
-								secondaryButtonIconColor={secondaryButtonIconColor}
+			<PlaylistDetailLayout
+				header={
+					<PlaylistHeader
+						cover={coverRef ?? undefined}
+						title={favoriteData.pages[0].info.title}
+						subtitles={`${favoriteData.pages[0].info.upper.name}\u2009•\u2009${favoriteData.pages[0].info.media_count}\u2009首歌曲`}
+						description={favoriteData.pages[0].info.intro}
+						onClickMainButton={handleSync}
+						mainButtonIcon={'sync'}
+						linkedPlaylistId={linkedPlaylistId}
+						id={id}
+						primaryButtonColor={primaryButtonColor}
+						primaryButtonTextColor={primaryButtonTextColor}
+						secondaryButtonContainerColor={secondaryButtonContainerColor}
+						secondaryButtonIconColor={secondaryButtonIconColor}
+					/>
+				}
+			>
+				{(listHeader) => (
+					<TrackList
+						listRef={listRef}
+						tracks={tracks}
+						playTrack={playTrack}
+						trackMenuItems={trackMenuItems}
+						selection={selection}
+						ListHeaderComponent={
+							<ThemedRefreshListHeader refreshing={refreshing}>
+								{listHeader}
+							</ThemedRefreshListHeader>
+						}
+						refreshControl={
+							<ThemedRefreshControl
+								refreshing={refreshing}
+								onRefresh={async () => {
+									setRefreshing(true)
+									await refetch()
+									setRefreshing(false)
+								}}
+								colors={[colors.primary]}
+								progressViewOffset={50}
 							/>
-						</ThemedRefreshListHeader>
-					}
-					refreshControl={
-						<ThemedRefreshControl
-							refreshing={refreshing}
-							onRefresh={async () => {
-								setRefreshing(true)
-								await refetch()
-								setRefreshing(false)
-							}}
-							colors={[colors.primary]}
-							progressViewOffset={50}
-						/>
-					}
-					onEndReached={hasNextPage ? () => fetchNextPage() : undefined}
-					isFetchingNextPage={isFetchingNextPage}
-				/>
-			</View>
+						}
+						onEndReached={hasNextPage ? () => fetchNextPage() : undefined}
+						isFetchingNextPage={isFetchingNextPage}
+					/>
+				)}
+			</PlaylistDetailLayout>
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
 	container: {
-		flex: 1,
-	},
-	listContainer: {
 		flex: 1,
 	},
 })

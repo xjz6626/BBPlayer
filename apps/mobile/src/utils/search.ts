@@ -8,6 +8,7 @@ import log from './log'
 import toast from './toast'
 
 const logger = log.extend('Utils.Search')
+
 type Router = ReturnType<typeof useRouter>
 
 const BV_REGEX = /(?<![A-Za-z0-9])(bv[0-9A-Za-z]{10})(?![A-Za-z0-9])/i
@@ -15,10 +16,13 @@ const AV_REGEX = /(?<![A-Za-z0-9])av(\d+)(?![A-Za-z0-9])/i
 const SPACE_REGEX = /^\/space\/(\d+)(?:\/|$)/i
 
 const cleanUrl = (s: string) => s.replace(/[),.;!?，。！？）]+$/, '')
+
 const ensureProtocol = (s: string) =>
 	/^https?:\/\//i.test(s) ? s : 'https://' + s
+
 const removeBilibiliShareTrashContents = (s: string) => {
 	const i = s.search(/https?:\/\//i)
+
 	return i >= 0 ? s.slice(i) : s
 }
 
@@ -48,19 +52,20 @@ export async function matchSearchStrategies(
 		// 1) 处理 ctype+fid（收藏夹/合集）
 		const ctype = urlObj.searchParams.get('ctype')
 		const fid = urlObj.searchParams.get('fid')
+
 		if (ctype && fid) {
 			if (ctype === '21') {
-				logger.debug('parseUrlToStrategy: 主站收藏夹 URL (ctype=21)', { fid })
+				logger.debug('search.url.favorite_matched', { 'search.fid': fid })
+
 				return { type: 'COLLECTION', id: fid }
 			} else if (ctype === '11') {
-				logger.debug('parseUrlToStrategy: 主站收藏夹 URL (ctype=11)', { fid })
+				logger.debug('search.url.favorite_matched', { 'search.fid': fid })
+
 				return { type: 'FAVORITE', id: fid }
 			}
 		} else if (fid && !ctype) {
-			logger.debug(
-				'parseUrlToStrategy: 主站 URL 缺少 ctype 参数，默认为收藏夹',
-				{ fid },
-			)
+			logger.debug('search.url.favorite_defaulted', { 'search.fid': fid })
+
 			return { type: 'FAVORITE', id: fid }
 		}
 
@@ -68,32 +73,30 @@ export async function matchSearchStrategies(
 		if (urlObj.hostname === 'space.bilibili.com') {
 			const sliced = urlObj.pathname.split('/').filter(Boolean)
 			const mid = sliced.shift()
+
 			if (mid) {
 				if (sliced[0] === 'lists') {
 					const collectionId = sliced[1]
+
 					if (!collectionId) {
-						logger.debug(
-							'parseUrlToStrategy: 匹配 space.bilibili.com/<mid>/lists',
-							{
-								mid,
-							},
-						)
+						logger.debug('search.url.uploader_matched', { 'search.mid': mid })
+
 						return { type: 'UPLOADER', mid }
 					}
-					logger.debug(
-						'parseUrlToStrategy: 匹配 space.bilibili.com/<mid>/lists/<collectionId>',
-						{
-							collectionId,
-						},
-					)
+
+					logger.debug('search.url.collection_matched', {
+						'search.collection_id': collectionId,
+					})
+
 					if (!/^\d+$/.test(collectionId)) return null
+
 					return urlObj.searchParams.get('type') === 'series'
 						? { type: 'SERIES', id: collectionId }
 						: { type: 'COLLECTION', id: collectionId }
 				}
-				logger.debug('parseUrlToStrategy: 匹配 space.bilibili.com/<mid>', {
-					mid,
-				})
+
+				logger.debug('search.url.uploader_matched', { 'search.mid': mid })
+
 				return { type: 'UPLOADER', mid }
 			}
 		}
@@ -101,30 +104,44 @@ export async function matchSearchStrategies(
 		// 2) 提取 mid（个人空间、作者页）—— /space/<mid> | space.bilibili.com/<mid>
 		const pathname = urlObj.pathname || ''
 		const spaceMatch = SPACE_REGEX.exec(pathname)
+
 		if (spaceMatch) {
 			const mid = spaceMatch[1]
-			logger.debug('parseUrlToStrategy: 匹配 space/<mid>', { mid })
+			logger.debug('search.url.uploader_matched', { 'search.mid': mid })
+
 			return { type: 'UPLOADER', mid }
 		}
 
 		// 3) 如果 URL 上包含 BV/AV，直接提取
-		const bvidInUrl = BV_REGEX.exec(urlObj.href)?.[1]
+		// BV 号区分大小写，不能从 href 里取：URL 会把主机名转成小写。直接输入的 BV 号补上协议后
+		// 会被当成主机名，这里就取不到，交给后面按原文提取
+		const bvidInUrl = BV_REGEX.exec(
+			urlObj.pathname + urlObj.search + urlObj.hash,
+		)?.[1]
+
 		if (bvidInUrl) {
 			const bvid = 'BV' + bvidInUrl.slice(2)
-			logger.debug('parseUrlToStrategy: URL 中匹配到 BV', { bvid })
+			logger.debug('search.url.bvid_matched', { 'bilibili.bvid': bvid })
+
 			return { type: 'BVID', bvid }
 		}
+
 		const mAV = AV_REGEX.exec(urlObj.href)
+
 		if (mAV) {
 			const avid = Number(mAV[1])
+
 			if (Number.isFinite(avid) && avid > 0) {
 				const bvid = av2bv(avid)
-				logger.debug('parseUrlToStrategy: URL 中匹配到 AV', { avid, bvid })
+				logger.debug('search.url.avid_matched', {
+					'search.avid': avid,
+					'bilibili.bvid': bvid,
+				})
+
 				return { type: 'BVID', bvid }
 			} else {
-				logger.debug('parseUrlToStrategy: URL 中 AV 解析失败', {
-					href: urlObj.href,
-				})
+				logger.debug('search.url.avid_invalid', { 'search.href': urlObj.href })
+
 				return { type: 'AV_PARSE_ERROR', query: urlObj.href }
 			}
 		}
@@ -145,20 +162,26 @@ export async function matchSearchStrategies(
 				const resolved = await bilibiliApi.getB23ResolvedUrl({
 					b23Url: url.toString(),
 				})
+
 				if (resolved.isErr()) {
-					logger.debug('1.1 短链解析失败', { query })
+					logger.debug('search.short_url.resolve_failed', {
+						'search.query': query,
+					})
+
 					return { type: 'B23_RESOLVE_ERROR', query, error: resolved.error }
 				}
 
 				try {
 					const resolvedUrlObj = new URL(resolved.value)
 					const parsed = parseUrlToStrategy(resolvedUrlObj)
+
 					if (parsed) {
-						logger.debug('1.1 短链解析并作为完整 URL 继续解析', {
-							original: url.toString(),
-							resolved: resolved.value,
-							strategy: parsed.type,
+						logger.debug('search.short_url.resolved', {
+							'search.original': url.toString(),
+							'search.resolved': resolved.value,
+							'search.strategy': parsed.type,
 						})
+
 						return parsed
 					}
 				} catch (_e) {
@@ -166,18 +189,21 @@ export async function matchSearchStrategies(
 				}
 
 				const bvid = BV_REGEX.exec(resolved.value)?.[1]
+
 				if (bvid) {
 					const normalized = 'BV' + bvid.slice(2)
-					logger.debug('1.1 短链解析后在 resolved 字符串中匹配到 BV', {
-						bvid: normalized,
+					logger.debug('search.short_url.bvid_matched', {
+						'bilibili.bvid': normalized,
 					})
+
 					return { type: 'BVID', bvid: normalized }
 				}
 
-				logger.debug('1.1 短链解析出错（无已识别内容）', {
-					original: url.toString(),
-					resolved: resolved.value,
+				logger.debug('search.short_url.unrecognized', {
+					'search.original': url.toString(),
+					'search.resolved': resolved.value,
 				})
+
 				return {
 					type: 'B23_NO_BVID_ERROR',
 					query,
@@ -187,46 +213,56 @@ export async function matchSearchStrategies(
 
 			// 1.2 对于主站 url（用户直接粘贴的长链接），尝试解析为各种策略
 			const fromUrl = parseUrlToStrategy(url)
+
 			if (fromUrl) {
-				logger.debug('1.2 匹配主站 URL', {
-					href: url.toString(),
-					strategy: fromUrl.type,
+				logger.debug('search.url.matched', {
+					'search.href': url.toString(),
+					'search.strategy': fromUrl.type,
 				})
+
 				return fromUrl
 			}
 
 			// 如果没有返回（未识别的长链），继续走 BV/AV 检测或关键词搜索
 		} catch {
-			logger.debug('URL 解析失败，继续走 BV/AV 检测', {
-				query,
-			})
+			logger.debug('search.url.invalid', { 'search.query': query })
 		}
 	}
 
 	// 2. 任意位置提取 BV
 	const mBV = BV_REGEX.exec(query)
+
 	if (mBV) {
 		const bvid = 'BV' + mBV[1].slice(2)
-		logger.debug('2 匹配 BV 号', { bvid })
+		logger.debug('search.bvid.matched', { 'bilibili.bvid': bvid })
+
 		return { type: 'BVID', bvid }
 	}
 
 	// 3. 任意位置提取 AV
 	const mAV = AV_REGEX.exec(query)
+
 	if (mAV) {
 		const avid = Number(mAV[1])
+
 		if (Number.isFinite(avid) && avid > 0) {
 			const bvid = av2bv(avid)
-			logger.debug('3 匹配 AV 号', { avid, bvid })
+			logger.debug('search.avid.matched', {
+				'search.avid': avid,
+				'bilibili.bvid': bvid,
+			})
+
 			return { type: 'BVID', bvid }
 		} else {
-			logger.debug('3 AV 号解析失败', { query })
+			logger.debug('search.avid.invalid', { 'search.query': query })
+
 			return { type: 'AV_PARSE_ERROR', query }
 		}
 	}
 
 	// 4. 走关键词搜索
-	logger.debug('4 默认关键词搜索', { query })
+	logger.debug('search.keyword.selected', { 'search.query': query })
+
 	return { type: 'SEARCH', query }
 }
 
@@ -242,50 +278,59 @@ export function navigateWithSearchStrategy(
 ) {
 	switch (strategy.type) {
 		case 'BVID':
-			logger.debug('Navigating to PlaylistMultipage with bvid', {
-				bvid: strategy.bvid,
+			logger.debug('search.navigate.multi_page', {
+				'bilibili.bvid': strategy.bvid,
 			})
 			router.navigate({
 				pathname: '/playlist/remote/multipage/[bvid]',
 				params: { bvid: strategy.bvid },
 			})
+
 			return 0
 		case 'FAVORITE':
-			logger.debug('Navigating to PlaylistFavorite', { id: strategy.id })
+			logger.debug('search.navigate.favorite', { 'search.id': strategy.id })
 			router.navigate({
 				pathname: '/playlist/remote/favorite/[id]',
 				params: { id: strategy.id },
 			})
+
 			return 0
 		case 'COLLECTION':
-			logger.debug('Navigating to PlaylistCollection', { id: strategy.id })
+			logger.debug('search.navigate.collection', { 'search.id': strategy.id })
 			router.navigate({
 				pathname: '/playlist/remote/collection/[id]',
 				params: { id: strategy.id },
 			})
+
 			return 0
 		case 'SERIES':
 			router.navigate({
 				pathname: '/playlist/remote/series/[id]',
 				params: { id: strategy.id },
 			})
+
 			return 0
 		case 'UPLOADER':
-			logger.debug('Navigating to PlaylistUploader', { mid: strategy.mid })
+			logger.debug('search.navigate.uploader', { 'search.mid': strategy.mid })
 			router.navigate({
 				pathname: '/playlist/remote/uploader/[mid]',
 				params: { mid: strategy.mid },
 			})
+
 			return 0
 		case 'SEARCH':
-			logger.debug('Navigating to SearchResult', { query: strategy.query })
+			logger.debug('search.navigate.results', {
+				'search.query': strategy.query,
+			})
 			router.navigate({
 				pathname: '/playlist/remote/search-result/global/[query]',
 				params: { query: strategy.query },
 			})
+
 			return 1
 		case 'INVALID_URL_NO_CTYPE':
 			toast.error('链接中未找到 ctype 参数，你确定复制全了吗？')
+
 			return 0
 		case 'B23_RESOLVE_ERROR':
 			toastAndLogError('解析 b23.tv 短链接失败', strategy.error, 'Utils.Search')
@@ -293,6 +338,7 @@ export function navigateWithSearchStrategy(
 				pathname: '/playlist/remote/search-result/global/[query]',
 				params: { query: strategy.query },
 			})
+
 			return 1
 		case 'B23_NO_BVID_ERROR':
 			toastAndLogError(
@@ -304,6 +350,7 @@ export function navigateWithSearchStrategy(
 				pathname: '/playlist/remote/search-result/global/[query]',
 				params: { query: strategy.query },
 			})
+
 			return 1
 		case 'AV_PARSE_ERROR':
 			toastAndLogError(
@@ -315,6 +362,7 @@ export function navigateWithSearchStrategy(
 				pathname: '/playlist/remote/search-result/global/[query]',
 				params: { query: strategy.query },
 			})
+
 			return 1
 	}
 }

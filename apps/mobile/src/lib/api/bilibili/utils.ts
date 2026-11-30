@@ -8,6 +8,7 @@ export { av2bv, bv2av } from '@/utils/bilibiliId'
 
 export function getCsrfToken(): Result<string, BilibiliApiError> {
 	const cookieList = useAppStore.getState().bilibiliCookie
+
 	if (!cookieList)
 		return err(
 			new BilibiliApiError({
@@ -16,6 +17,7 @@ export function getCsrfToken(): Result<string, BilibiliApiError> {
 			}),
 		)
 	const csrfToken = cookieList.bili_jct as string | undefined
+
 	if (!csrfToken) {
 		return err(
 			new BilibiliApiError({
@@ -24,5 +26,6 @@ export function getCsrfToken(): Result<string, BilibiliApiError> {
 			}),
 		)
 	}
+
 	return ok(csrfToken)
 }

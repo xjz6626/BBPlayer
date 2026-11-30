@@ -1,4 +1,7 @@
 import { requireNativeModule, NativeModule } from 'expo-modules-core'
+import { Platform } from 'react-native'
+
+import type { EqualizerSettings } from './equalizerPresets'
 
 export enum PlaybackState {
 	IDLE = 1,
@@ -67,6 +70,65 @@ export interface LyricsData {
 
 export type LyricConsumer = 'desktop' | 'statusBar' | 'car'
 
+export type BilibiliCdnPreference =
+	| 'auto'
+	| 'ali'
+	| 'tencent'
+	| 'huawei'
+	| 'akamai'
+
+export type AudioQualityPreference =
+	| 'low'
+	| 'standard'
+	| 'high'
+	| 'hires'
+	| 'dolby'
+
+export type AudioQuality = AudioQualityPreference
+
+export type AudioQualityActualKind =
+	| 'dolby'
+	| 'hires'
+	| 'normal'
+	| 'durl'
+	| 'local'
+	| 'unknown'
+
+export interface AudioQualityInfo {
+	preferredQuality: AudioQualityPreference
+	actualKind: AudioQualityActualKind
+	actualStreamId: number | null
+	codecs: string | null
+	bandwidth: number | null
+	isFallback: boolean
+	isFromDownloadCache: boolean
+	availableQualities?: AudioQuality[]
+	/** 当前曲目各档音质 B 站标注的平均码率（bps），用于估算大小；没有的档位不出现 */
+	qualityBandwidths?: Partial<Record<AudioQuality, number>>
+}
+
+/**
+ * 设备播放杜比全景声（E-AC-3 JOC）的能力。
+ * - atmos：能直通或有系统 JOC 解码器，可以保留全景声
+ * - dolby：系统能解杜比数字+（E-AC-3），但不保证有全景声效果
+ * - none：只能 FFmpeg 软解（只有 5.1 下混），杜比偏好会按 Hi-Res 请求
+ */
+export type DolbySupportLevel = 'atmos' | 'dolby' | 'none'
+
+export interface DolbySupportInfo {
+	level: DolbySupportLevel
+	jocDecoders: string[]
+	eac3Decoders: string[]
+	/** 当前输出设备能否直通，接上 HDMI 等设备后可能变化 */
+	jocPassthrough: boolean
+	eac3Passthrough: boolean
+}
+
+export interface ReloadAudioQualityResult {
+	reloaded: boolean
+	reason: 'reloaded' | 'downloaded' | 'not_bilibili' | 'no_track'
+}
+
 export interface AndroidPlaybackErrorEvent {
 	platform: 'android'
 	errorCode: number
@@ -97,10 +159,6 @@ export type OrpheusEvents = {
 	}): void
 	onHeadlessEvent(event: OrpheusHeadlessEvent): void
 	onPlayerError(event: PlaybackErrorEvent): void
-	onSpectrumVisualizerError(event: {
-		audioSessionId: number
-		message: string
-	}): void
 	onSpectrumVisualizerEnabledChanged(event: { enabled: boolean }): void
 	onPositionUpdate(event: {
 		position: number
@@ -116,6 +174,8 @@ export type OrpheusEvents = {
 		status: 'success' | 'failed'
 	}): void
 	onPlaybackSpeedChanged(event: { speed: number }): void
+	onAudioQualityChanged(event: AudioQualityInfo): void
+	onEqualizerChanged(event: EqualizerSettings): void
 	onExportProgress(event: {
 		progress?: number
 		currentId: string
@@ -127,6 +187,7 @@ export type OrpheusEvents = {
 	onStatusBarLyricsStatusChanged(): void
 	onQueueChanged(): void
 }
+
 export interface OrpheusHeadlessTrackStartedEvent {
 	eventName: 'onTrackStarted'
 	trackId: string
@@ -162,12 +223,17 @@ export type OrpheusHeadlessEvent =
 
 /** 内部使用的原生接口定义 */
 declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
+	/** 优先使用指定服务商的常规节点，再尝试其余常规节点，mcdn 最后兜底。 */
+	preferredBilibiliCdn: BilibiliCdnPreference
+	preferredAudioQuality: AudioQualityPreference
 	/** 原生服务启动时是否恢复上次保存的队列索引和播放位置。 */
 	restorePlaybackPositionEnabled: boolean
 	/** Android 创建播放器时是否应用已保存的响度标准化增益。 */
 	loudnessNormalizationEnabled: boolean
 	/** Android 服务恢复状态后是否自动开始播放。 */
 	autoplayOnStartEnabled: boolean
+	/** 是否向 Android 系统媒体控件提供专辑封面；原始曲目信息不受影响。 */
+	isNotificationArtworkEnabled: boolean
 	/**
 	 * 进入音频时的起播位置策略，取值使用导出的 `ResumeStrategy`。
 	 *
@@ -176,6 +242,10 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	playbackResumeStrategy: ResumeStrategy
 	/** 是否显示并启用音频频谱分析。 */
 	isSpectrumVisualizerEnabled: boolean
+	/** 是否启用原生 10 段均衡器。 */
+	isEqualizerEnabled: boolean
+	/** 功耗测量用（仅 Android，重启 App 后生效）：不用 FFmpeg，PCM 也交给 MediaCodec 解码。 */
+	testForceMediaCodec: boolean
 	/** 原生存储中桌面悬浮歌词窗口当前是否标记为显示。 */
 	isDesktopLyricsShown: boolean
 	/** 桌面悬浮歌词窗口是否锁定为不可拖动。 */
@@ -275,6 +345,14 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	 * 让 UI 看到实际接下来会播放的顺序。
 	 */
 	getQueue(): Promise<Track[]>
+	/** 返回播放队列长度；只关心队列是否为空或长度时用它，避免读回整个队列。 */
+	getQueueSize(): Promise<number>
+	/**
+	 * 仅供原生桥接使用：以 JSON 字符串返回 `getQueue()` 的结果（仅 Android）。
+	 *
+	 * 大队列时逐个对象转换成 JS 值非常慢，JS 业务代码应使用 `getQueue`。
+	 */
+	getQueueJsonInternal(): Promise<string>
 	/**
 	 * 保持当前曲目不变，反转其后的待播放队列。
 	 *
@@ -296,11 +374,25 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 		clearQueue?: boolean,
 	): Promise<void>
 	/**
+	 * 仅供原生桥接使用：与 `addToEnd` 相同，但曲目以 JSON 字符串传入（仅 Android）。
+	 *
+	 * JS 业务代码应使用 `addToEnd`。
+	 */
+	addToEndJsonInternal(
+		tracksJson: string,
+		startFromId?: string,
+		clearQueue?: boolean,
+	): Promise<void>
+	/**
 	 * 将 `track` 放到当前曲目之后。
 	 *
 	 * 如果队列中已经存在同一曲目，会移动已有项而不是重复添加；当前正在播放的同一曲目不会被移动。
 	 * 随机播放模式下也会同步更新遍历顺序，让该曲目成为逻辑上的下一首。
 	 */
+	/**
+	 * 原生 Sentry SDK 初始化完成后调用：把 SDK 初始化之前产生的播放器状态（context、tag）补写到原生 scope。
+	 */
+	syncTelemetry(): void
 	playNext(track: Track): Promise<void>
 	/**
 	 * 按索引移除队列项。
@@ -405,6 +497,8 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	showDesktopLyrics(): Promise<void>
 	/** 当 Android 服务可用时隐藏桌面悬浮歌词。 */
 	hideDesktopLyrics(): Promise<void>
+	/** 临时隐藏 Android 桌面歌词，不修改用户开关；传入 false 恢复显示。 */
+	setDesktopLyricsSuppressed(suppressed: boolean): Promise<void>
 	/**
 	 * 仅供原生桥接使用的歌词入口。
 	 *
@@ -436,6 +530,10 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	): Promise<void>
 	/** 删除指定歌曲的音效设置并立即恢复默认值。 */
 	resetTrackAudioEffectProfile(trackId: string): Promise<void>
+	getCurrentAudioQuality(): Promise<AudioQualityInfo | null>
+	reloadCurrentTrackForQualityChange(): Promise<ReloadAudioQualityResult>
+	/** 查询设备播放杜比全景声的能力（Android） */
+	getDolbySupport(): Promise<DolbySupportInfo>
 	/**
 	 * 触发原生播放错误路径，用于调试错误处理。
 	 *
@@ -449,13 +547,46 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	 */
 	updateSpectrumData(destination: Float32Array): void
 	/**
-	 * Android only: starts or stops native spectrum capture for the visible visualizer.
+	 * 当前是否在直通播放（压缩音频原样交给外接设备解码）。直通时拿不到 PCM，频谱不会有数据。
 	 */
-	setSpectrumCaptureEnabled(enabled: boolean): void
+	isSpectrumPassthrough(): boolean
 	/**
-	 * Android only: controls foreground-only high-frequency bridge updates.
+	 * 获取音频播放的调试信息（格式、解码器、AudioTrack、网络等），用于调试页展示。
+	 *
+	 * 返回按分组整理好的字符串；iOS 暂未实现，返回空数组。
 	 */
-	setAppForeground(foreground: boolean): void
+	getAudioDebugInfo(): Promise<AudioDebugSection[]>
+	/** 返回原生均衡器当前设置。 */
+	getEqualizerSettings(): Promise<EqualizerSettings>
+	/** 开关均衡器，其余设置保持原生当前状态。 */
+	setEqualizerEnabled(enabled: boolean): Promise<EqualizerSettings>
+	/** 应用预设的增益与前置增益并标记为当前预设，开关与限幅器保持不变。 */
+	applyEqualizerPreset(
+		presetId: string,
+		preampDb: number,
+		gainsDb: number[],
+	): Promise<EqualizerSettings>
+	/** 当前预设仍为 `presetId` 时把它清空（标记为自定义），否则不做修改。 */
+	clearEqualizerActivePreset(presetId: string): Promise<EqualizerSettings>
+	/**
+	 * 设置单个频段的增益（dB），并把当前预设标记为自定义。
+	 *
+	 * 频段索引越界时不会修改任何设置，直接返回当前状态。
+	 */
+	setEqualizerBandGain(
+		bandIndex: number,
+		gainDb: number,
+	): Promise<EqualizerSettings>
+	/** 设置均衡器前置增益（dB），并把当前预设标记为自定义。 */
+	setEqualizerPreamp(preampDb: number): Promise<EqualizerSettings>
+	/** 开关软限幅器，并返回应用后的状态。 */
+	setEqualizerLimiterEnabled(enabled: boolean): Promise<EqualizerSettings>
+	/** 把所有频段与前置增益归零，保留开关与限幅器状态。 */
+	resetEqualizer(): Promise<EqualizerSettings>
+	/** 返回用户自定义均衡器预设的 JSON 字符串。 */
+	getCustomEqualizerPresetsJson(): Promise<string>
+	/** 覆盖用户自定义均衡器预设的 JSON 字符串。 */
+	setCustomEqualizerPresetsJson(presetsJson: string): Promise<void>
 	/**
 	 * 从 `uris` 中筛出原生 LRU 缓存当前已知的完整缓存 URI。
 	 *
@@ -466,11 +597,13 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	 * 导出所有 Orpheus 原生配置数据。
 	 *
 	 * 返回包含 `playerQueue`（播放器队列 store 的配置键）和
-	 * `loudness`（所有已计算响度数据）的对象。
+	 * `loudness`（所有已计算响度数据）的对象。Android 还会带上
+	 * `loudnessTruePeak`（真峰值，用来限制响度均衡能提升多少）。
 	 */
 	exportData(): {
 		playerQueue: Record<string, boolean | string | number>
 		loudness: Record<string, number>
+		loudnessTruePeak?: Record<string, number>
 	}
 	/**
 	 * 批量导入 Orpheus 原生配置数据。
@@ -480,12 +613,16 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	importData(data: {
 		playerQueue: Record<string, boolean | string | number>
 		loudness: Record<string, number>
+		loudnessTruePeak?: Record<string, number>
 	}): void
 }
 
 const NativeModuleInstance = requireNativeModule<NativeOrpheusModule>('Orpheus')
 
-type PublicOrpheusModule = Omit<NativeOrpheusModule, 'setLyricsInternal'> & {
+type PublicOrpheusModule = Omit<
+	NativeOrpheusModule,
+	'setLyricsInternal' | 'getQueueJsonInternal' | 'addToEndJsonInternal'
+> & {
 	/**
 	 * 将已解析歌词提交给原生消费者。
 	 *
@@ -508,6 +645,33 @@ Orpheus.setLyrics = async (
 		JSON.stringify(data),
 		consumers,
 	)
+}
+
+// 大队列时 expo 逐个对象、逐个字段地转换 Track 非常慢，Android 上改为整体传一个 JSON 字符串
+if (Platform.OS === 'android') {
+	Orpheus.getQueue = async () => {
+		const queueJson = await NativeModuleInstance.getQueueJsonInternal()
+
+		// SAFETY: 原生端用 kotlinx 序列化 TrackRecord 生成该数组，字段与 Track 一一对应
+		return JSON.parse(queueJson) as Track[]
+	}
+
+	Orpheus.addToEnd = async (
+		tracks: Track[],
+		startFromId?: string,
+		clearQueue?: boolean,
+	) => {
+		return await NativeModuleInstance.addToEndJsonInternal(
+			JSON.stringify(tracks),
+			startFromId,
+			clearQueue,
+		)
+	}
+}
+
+export interface AudioDebugSection {
+	title: string
+	items: { label: string; value: string }[]
 }
 
 export const SPECTRUM_SIZE = 512

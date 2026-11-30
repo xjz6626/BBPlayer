@@ -48,6 +48,7 @@ export function useSearchInteractions() {
 	const playTrack = useCallback(
 		async (track: BilibiliTrack, playNext = false) => {
 			const normalizedTitle = cleanString(track.title ?? '')
+
 			if (
 				MULTIPAGE_VIDEO_KEYWORDS.some((keyword) =>
 					normalizedTitle.includes(cleanString(keyword)),
@@ -57,9 +58,12 @@ export function useSearchInteractions() {
 					pathname: '/playlist/remote/multipage/[bvid]',
 					params: { bvid: track.bilibiliMetadata.bvid },
 				})
+
 				return
 			}
+
 			const createIt = await syncFacade.addTrackToLocal(track)
+
 			if (createIt.isErr()) {
 				toastAndLogError(
 					'将 track 录入本地失败',
@@ -71,8 +75,10 @@ export function useSearchInteractions() {
 					'将 track 录入本地失败',
 					'UI.Playlist.Remote',
 				)
+
 				return
 			}
+
 			const added = await addToQueue({
 				tracks: [track],
 				playNow: !playNext,
@@ -80,6 +86,7 @@ export function useSearchInteractions() {
 				playNext: playNext,
 				startFromKey: createIt.value.uniqueKey,
 			})
+
 			if (added && playNext) {
 				toast.success('添加到下一首播放成功')
 			}
@@ -110,8 +117,10 @@ export function useSearchInteractions() {
 				onPress: () => {
 					if (!personalInformation?.mid) {
 						toast.info('请先登录 B 站账号')
+
 						return
 					}
+
 					addToDefaultFavorite({
 						bvid: item.bilibiliMetadata.bvid,
 						userMid: personalInformation.mid,
@@ -132,6 +141,7 @@ export function useSearchInteractions() {
 					if (!item.artist?.remoteId) {
 						return
 					}
+
 					router.navigate({
 						pathname: '/playlist/remote/uploader/[mid]',
 						params: { mid: item.artist?.remoteId },

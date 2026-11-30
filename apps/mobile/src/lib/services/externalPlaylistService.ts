@@ -15,8 +15,10 @@ const logger = log.extend('Services.ExternalPlaylist')
 // 全局配置
 const MIN_DELAY = 1200 // 防封号延迟 (ms)
 const SEARCH_TIMEOUT = 15_000
-const BLACKLIST_ZONES = new Set([26, 29, 31, 201, 238]) // 黑名单分区 (音MAD, 现场, 翻唱, 科普, 运动)
-const PRIORITY_ZONES = new Set([193, 130, 267]) // 优先分区 (MV, 音乐综合, 电台)
+
+// 搜索接口返回的分区 id（typeid）是字符串
+const BLACKLIST_ZONES = new Set(['26', '29', '31', '201', '238']) // 黑名单分区 (音MAD, 现场, 翻唱, 科普, 运动)
+const PRIORITY_ZONES = new Set(['193', '130', '267']) // 优先分区 (MV, 音乐综合, 电台)
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -101,6 +103,7 @@ export class ExternalPlaylistService {
 		} else if (source === 'qq') {
 			return qqMusicApi.getPlaylist(playlistId).map((response) => {
 				const playlist = response.data?.cdlist?.[0]
+
 				if (!playlist)
 					return {
 						playlist: {
@@ -138,6 +141,7 @@ export class ExternalPlaylistService {
 				}
 			})
 		}
+
 		return errAsync(new Error('Unsupported source: ' + String(source)))
 	}
 
@@ -160,12 +164,14 @@ export class ExternalPlaylistService {
 				const results: MatchResult[] = []
 				const total = tracks.length
 				const startIndex = options?.startIndex ?? 0
+
 				const indexesToProcess =
 					options?.trackIndexes ??
 					Array.from(
 						{ length: Math.max(total - startIndex, 0) },
 						(_, index) => startIndex + index,
 					)
+
 				const processingTotal = indexesToProcess.length
 
 				for (const [processedCount, trackIndex] of indexesToProcess.entries()) {
@@ -174,9 +180,11 @@ export class ExternalPlaylistService {
 					}
 
 					const song = tracks[trackIndex]
+
 					if (!song) {
 						continue
 					}
+
 					// oxlint-disable-next-line no-await-in-loop
 					await wait(MIN_DELAY)
 
@@ -192,6 +200,7 @@ export class ExternalPlaylistService {
 
 					try {
 						const { signal, cleanup } = createSearchSignal(options?.signal)
+
 						// oxlint-disable-next-line no-await-in-loop
 						const searchResult = await (async () => {
 							try {
@@ -212,15 +221,21 @@ export class ExternalPlaylistService {
 								...video,
 								title: decode(video.title),
 							}))
+
 							matchedVideo = this.findBestMatchSimple(decodedResults, song)
 						} else {
 							logger.error(
-								`Search failed for ${song.title}:`,
+								'playlist.external.search_failed',
+								{ 'playlist.song_title': song.title },
 								searchResult.error,
 							)
 						}
 					} catch (e) {
-						logger.error(`Error processing ${song.title}:`, e)
+						logger.error(
+							'playlist.external.process_failed',
+							{ 'playlist.song_title': song.title },
+							e,
+						)
 					}
 
 					if (options?.signal?.aborted) {
@@ -231,6 +246,7 @@ export class ExternalPlaylistService {
 						track: song,
 						matchedVideo: matchedVideo,
 					}
+
 					results.push(result)
 					onProgress(processedCount + 1, processingTotal, result, trackIndex)
 				}
@@ -277,6 +293,7 @@ export class ExternalPlaylistService {
 
 		for (const video of results) {
 			const score = this.rankScore(video, targetSong)
+
 			if (score < 0.4) continue // 阈值过滤
 
 			candidates.push({ video, score })
@@ -285,6 +302,7 @@ export class ExternalPlaylistService {
 		if (candidates.length === 0) return null
 
 		candidates.sort((a, b) => b.score - a.score)
+
 		return candidates[0].video
 	}
 

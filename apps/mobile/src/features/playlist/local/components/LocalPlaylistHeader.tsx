@@ -14,10 +14,15 @@ import {
 
 import Button from '@/components/common/Button'
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
+import ExpandableText from '@/components/common/ExpandableText'
 import IconButton from '@/components/common/IconButton'
+import { usePlaylistSidebar } from '@/components/layout/PlaylistDetailLayout'
 import { alert } from '@/components/modals/AlertModal'
+import { ResumeCard } from '@/features/playlist/resume/ResumeCard'
+import type { ResumeCardInfo } from '@/features/playlist/resume/useMultiPageResume'
 import type { SharedPlaylistMember } from '@/hooks/queries/sharedPlaylistMembers'
 import { useModalStore } from '@/hooks/stores/useModalStore'
+import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import { playlistService } from '@/lib/services/playlistService'
 import type { Playlist } from '@/types/core/media'
 import { toastAndLogError } from '@/utils/error-handling'
@@ -30,6 +35,9 @@ interface PlaylistHeaderProps {
 	playlist: Playlist & { validTrackCount: number }
 	totalDuration?: number
 	onClickPlayAll: () => void
+	/** 多 P 视频的续播卡片内容，没有时不显示卡片 */
+	resumeCard?: ResumeCardInfo
+	onClickResume?: () => void
 	onClickSync: () => void
 	onClickCopyToLocalPlaylist: () => void
 	/** 当作者为 bilibili 时触发。可选，未提供时仅视觉提示不响应 */
@@ -64,6 +72,7 @@ function buildSubtitlePieces(
 			: `${playlist.itemCount}\u2009首`
 
 	let countText = `${countRaw}歌曲`
+
 	if (totalDuration !== undefined) {
 		countText += `\u2009•\u2009共\u2009${formatDurationToText(totalDuration)}`
 	}
@@ -71,6 +80,7 @@ function buildSubtitlePieces(
 	const authorName = !isLocal
 		? (playlist.author?.name ?? '未知作者')
 		: undefined
+
 	const authorClickable =
 		!!authorName && !isLocal && playlist.author?.source === 'bilibili'
 
@@ -92,6 +102,8 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 	playlist,
 	totalDuration,
 	onClickPlayAll,
+	resumeCard,
+	onClickResume,
 	onClickSync,
 	onClickCopyToLocalPlaylist,
 	onPressAuthor,
@@ -103,17 +115,24 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 	secondaryButtonContainerColor,
 	secondaryButtonIconColor,
 }: PlaylistHeaderProps) {
+	const sidebar = usePlaylistSidebar()
+	const showResumeCard = !!resumeCard && !!onClickResume
 	const [showFullTitle, setShowFullTitle] = useState(false)
 	const router = useRouter()
+	const { isCompact } = useResponsiveLayout()
+	const coverSize = sidebar ? 220 : isCompact ? 88 : 120
 	const { colors } = useTheme()
 
 	const { isLocal, authorName, authorClickable, countText, syncLine } = useMemo(
 		() => buildSubtitlePieces(playlist, totalDuration),
 		[playlist, totalDuration],
 	)
+
 	let subscriberOwner: SharedPlaylistMember | undefined
+
 	if (shareMembers) {
 		subscriberOwner = shareMembers.find((m) => m.role === 'owner')
+
 		if (!subscriberOwner) {
 			subscriberOwner = shareMembers[0]
 		}
@@ -121,14 +140,17 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 
 	const onClickDownloadAll = useCallback(async () => {
 		const tracksResult = await playlistService.getPlaylistTracks(playlist.id)
+
 		if (tracksResult.isErr()) {
 			toastAndLogError(
 				'获取播放列表内容失败',
 				tracksResult.error,
 				'UI.Playlist.Local.Header',
 			)
+
 			return
 		}
+
 		void Orpheus.multiDownload(
 			tracksResult.value
 				.filter((item) =>
@@ -138,7 +160,9 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 				)
 				.map((t) => {
 					const url = getInternalPlayUri(t)
+
 					if (!url) return
+
 					return {
 						id: t.uniqueKey,
 						title: t.title,
@@ -160,19 +184,30 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 	return (
 		<View style={styles.container}>
 			{/* 顶部信息 */}
-			<View style={styles.headerContainer}>
+			<View
+				style={[
+					styles.headerContainer,
+					sidebar && styles.sidebarHeaderContainer,
+				]}
+			>
 				<CoverWithPlaceHolder
 					id={playlist.id}
 					cover={coverRef ?? playlist.coverUrl}
 					title={playlist.title}
-					size={120}
+					size={coverSize}
 				/>
 
-				<View style={styles.headerTextContainer}>
+				<View
+					style={[
+						styles.headerTextContainer,
+						sidebar && styles.sidebarHeaderTextContainer,
+					]}
+				>
 					<TouchableRipple
 						onPress={() => setShowFullTitle(!showFullTitle)}
 						onLongPress={async () => {
 							const result = await Clipboard.setStringAsync(playlist.title)
+
 							if (!result) {
 								toast.error('复制失败')
 							} else {
@@ -182,7 +217,7 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 					>
 						<Text
 							variant='titleLarge'
-							style={styles.title}
+							style={[styles.title, sidebar && styles.centeredText]}
 							numberOfLines={showFullTitle ? undefined : 2}
 						>
 							{playlist.title}
@@ -191,7 +226,7 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 
 					<Text
 						variant='bodySmall'
-						style={styles.subtitle}
+						style={[styles.subtitle, sidebar && styles.centeredText]}
 						numberOfLines={3}
 					>
 						{isLocal ? (
@@ -215,6 +250,7 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 								{/* 作者名 */}
 								{'创建者：'}
 								<Text
+									testID='playlist-author'
 									variant='bodySmall'
 									onPress={
 										authorClickable && playlist.author
@@ -237,6 +273,7 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 
 					{playlist.shareId && shareMembers && shareMembers.length > 0 && (
 						<TouchableRipple
+							testID='playlist-share-members'
 							onPress={
 								onPressShareMember && playlist.shareRole !== 'subscriber'
 									? onPressShareMember
@@ -244,7 +281,7 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 							}
 							style={{
 								marginTop: 8,
-								alignSelf: 'flex-start',
+								alignSelf: sidebar ? 'center' : 'flex-start',
 								borderRadius: 16,
 							}}
 						>
@@ -348,13 +385,17 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 			<View
 				style={[
 					styles.actionsContainer,
-					{ marginBottom: playlist.description ? 0 : 16 },
+					sidebar && styles.sidebarActionsContainer,
+					{ marginBottom: playlist.description || showResumeCard ? 0 : 16 },
 				]}
 			>
-				<View style={styles.actionButtons}>
+				<View
+					style={[styles.actionButtons, sidebar && styles.sidebarActionButtons]}
+				>
 					<Button
 						mode='contained'
 						icon='play'
+						style={sidebar && styles.sidebarPlayAll}
 						onPress={() => onClickPlayAll()}
 						testID='playlist-play-all'
 						buttonColor={primaryButtonColor}
@@ -411,17 +452,36 @@ export const PlaylistHeader = memo(function PlaylistHeader({
 				</View>
 			</View>
 
-			{/* 描述 */}
-			{!!playlist.description && (
-				<Text
-					style={styles.description}
-					variant='bodyMedium'
+			{resumeCard && onClickResume && (
+				<View
+					style={[
+						styles.resumeCard,
+						sidebar && styles.sidebarResumeCard,
+						{ marginBottom: playlist.description ? 0 : 16 },
+					]}
 				>
-					{playlist.description}
-				</Text>
+					<ResumeCard
+						info={resumeCard}
+						onPress={onClickResume}
+						containerColor={secondaryButtonContainerColor}
+						contentColor={secondaryButtonIconColor}
+					/>
+				</View>
 			)}
 
-			<Divider />
+			{/* 描述 */}
+			{!!playlist.description && (
+				<View style={sidebar ? styles.sidebarDescription : styles.description}>
+					<ExpandableText
+						text={playlist.description}
+						lines={3}
+						expandLabel='展开简介'
+						collapseLabel='收起简介'
+					/>
+				</View>
+			)}
+
+			{!sidebar && <Divider />}
 		</View>
 	)
 })
@@ -436,11 +496,26 @@ const styles = StyleSheet.create({
 		margin: 16,
 		alignItems: 'center',
 	},
+	sidebarHeaderContainer: {
+		flexDirection: 'column',
+		marginHorizontal: 24,
+		marginTop: 24,
+		gap: 8,
+	},
 	headerTextContainer: {
 		marginLeft: 16,
 		flex: 1,
 		justifyContent: 'center',
 		marginVertical: 8,
+	},
+	sidebarHeaderTextContainer: {
+		marginLeft: 0,
+		flex: 0,
+		alignSelf: 'stretch',
+		alignItems: 'center',
+	},
+	centeredText: {
+		textAlign: 'center',
 	},
 	title: {
 		fontWeight: 'bold',
@@ -470,7 +545,28 @@ const styles = StyleSheet.create({
 		gap: 8,
 		alignItems: 'center',
 	},
+	sidebarActionsContainer: {
+		marginHorizontal: 24,
+	},
+	sidebarActionButtons: {
+		flex: 1,
+		justifyContent: 'center',
+	},
+	resumeCard: {
+		marginTop: 12,
+		marginHorizontal: 16,
+	},
+	sidebarResumeCard: {
+		marginHorizontal: 24,
+	},
+	sidebarPlayAll: {
+		width: '100%',
+	},
 	description: {
 		margin: 16,
+	},
+	sidebarDescription: {
+		marginHorizontal: 24,
+		marginVertical: 16,
 	},
 })

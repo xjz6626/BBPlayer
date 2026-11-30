@@ -1,6 +1,4 @@
 import { execSync } from 'child_process'
-import fs from 'fs'
-import path from 'path'
 
 import expoAsset from 'expo-asset/plugin'
 import expoBuildProperties from 'expo-build-properties/plugin'
@@ -22,6 +20,8 @@ const IS_DEV = process.env.APP_VARIANT === 'development'
 const IS_PREVIEW = process.env.APP_VARIANT === 'preview'
 const ENABLE_OTA_UPDATES = process.env.BBPLAYER_DISABLE_OTA !== '1'
 const UPDATE_SERVER_URL = 'https://updates.bbplayer.roitium.com'
+const APP_ICON = './assets/images/icon.png'
+
 const UPDATE_CHANNEL = IS_DEV
 	? 'development'
 	: IS_PREVIEW
@@ -34,6 +34,7 @@ const MAX_ANDROID_VERSION_CODE = 2_100_000_000
 const parseVersionCode = (value: string | number): number | undefined => {
 	const versionCode =
 		typeof value === 'number' ? value : Number.parseInt(value, 10)
+
 	return Number.isInteger(versionCode) &&
 		versionCode > 0 &&
 		versionCode <= MAX_ANDROID_VERSION_CODE
@@ -46,16 +47,20 @@ const getVersionCode = (): number => {
 	const versionCodeEnv =
 		// Expo config may expose environment-backed values with a wider type.
 		(process.env.VERSION_CODE as string | undefined | number) ?? undefined
+
 	const pwd = process.cwd()
 	// EAS 环境的行为很奇怪，似乎不会复制 .git 目录，所以需要特殊强制外部提供 versionCode
 	const isInEAS = pwd.includes('eas-build-local-nodejs')
+
 	if (versionCodeEnv !== undefined) {
 		const versionCode = parseVersionCode(versionCodeEnv)
+
 		if (versionCode !== undefined) return versionCode
 	} else if (!isInEAS) {
 		const versionCode = parseVersionCode(
 			Math.floor((Date.now() - VERSION_CODE_EPOCH_MS) / 1000),
 		)
+
 		if (versionCode !== undefined) return versionCode
 	}
 
@@ -66,7 +71,9 @@ const versionCode = getVersionCode()
 
 const getBuildCommit = (): string | undefined => {
 	const commitFromEnv = process.env.COMMIT_SHA
+
 	if (commitFromEnv?.trim()) return commitFromEnv.trim()
+
 	try {
 		return execSync('git rev-parse HEAD').toString().trim()
 	} catch {
@@ -100,30 +107,14 @@ const getAppName = () => {
 	return 'BBPlayer'
 }
 
-const getGoogleServicesFile = (defaultPath: string, realPath: string) => {
-	if (fs.existsSync(path.resolve(process.cwd(), realPath))) {
-		return realPath
-	}
-	return defaultPath
-}
-
 // oxlint-disable-next-line @typescript-eslint/no-unused-vars
 export default ({ config }: ConfigContext): ExpoConfig => {
-	const googleServicesJsonPath =
-		'./assets/config/google-services/google-services.json'
-	const googleServicesJsonRealPath =
-		'./assets/config/google-services/google-services.real.json'
-	const googleServicesPlistPath =
-		'./assets/config/google-services/GoogleService-Info.plist'
-	const googleServicesPlistRealPath =
-		'./assets/config/google-services/GoogleService-Info.real.plist'
-
 	return {
 		name: getAppName(),
 		slug: 'bbplayer',
 		version: version,
-		orientation: 'portrait',
-		icon: './assets/images/icon.png',
+		orientation: 'default',
+		icon: APP_ICON,
 		scheme: 'bbplayer',
 		userInterfaceStyle: 'automatic',
 		platforms: ['android', 'ios'],
@@ -133,10 +124,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 				monochromeImage: './assets/images/adaptive-icon.png',
 				backgroundColor: '#ffffff',
 			},
-			googleServicesFile: getGoogleServicesFile(
-				googleServicesJsonPath,
-				googleServicesJsonRealPath,
-			),
 			package: getUniqueIdentifier(),
 			versionCode: versionCode,
 			runtimeVersion: { policy: 'appVersion' },
@@ -172,6 +159,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 			'./expo-plugins/withKotlinSerialization',
 			// './expo-plugins/withAndroidPlugin',
 			'./expo-plugins/withAndroidGradleProperties',
+			'./expo-plugins/withSentryLogcat',
+			'./expo-plugins/withSentryAnrThreadDump',
+			// JS 与原生依赖的许可证在构建时合并成一份，显示在「关于 → 第三方组件许可」
+			'react-native-legal',
+			'./expo-plugins/withLicenseOverrides',
+			[
+				'./expo-plugins/withAndroidTv',
+				{ banner: './assets/images/tv-banner.png' },
+			],
 			[
 				'./expo-plugins/withAbiFilters',
 				{
@@ -210,6 +206,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 					usesCleartextTraffic: true,
 					enableMinifyInReleaseBuilds: false,
 					enableShrinkResourcesInReleaseBuilds: false,
+					// 在 APK 里压缩 .so。GitHub Release 原样下发 APK，不会像 Play 那样二次压缩，
+					// 不压缩时 arm64 包里 .so 有 53 MB，压缩后约 19 MB；代价是安装时要解压一份到存储
+					useLegacyPackaging: true,
 					minSdkVersion: 26,
 					packagingOptions: {
 						pickFirst: ['lib/*/libNitroModules.so'],
@@ -270,12 +269,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 			}),
 			expoFont(),
 			[
-				'react-native-bottom-tabs',
-				{
-					theme: 'material3-expressive',
-				},
-			],
-			[
 				'react-native-edge-to-edge',
 				{
 					android: {
@@ -292,7 +285,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 				savePhotosPermission: '允许 $(PRODUCT_NAME) 保存图片到您的相册',
 				isAccessMediaLocationEnabled: true,
 			}),
-			'@react-native-firebase/app',
 			expoImage(),
 			expoSharing({
 				ios: {
@@ -323,14 +315,21 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 		},
 		owner: 'roitium',
 		ios: {
+			icon: { light: APP_ICON, dark: APP_ICON },
+			supportsTablet: true,
 			bundleIdentifier: 'com.roitium.bbplayer',
 			runtimeVersion: {
 				policy: 'appVersion',
 			},
-			googleServicesFile: getGoogleServicesFile(
-				googleServicesPlistPath,
-				googleServicesPlistRealPath,
-			),
+			infoPlist: {
+				UIBackgroundModes: ['audio'],
+				// B 站封面常是 http 地址，与 Android 的 usesCleartextTraffic 保持一致。
+				// 不能同时声明 NSAllowsLocalNetworking，否则系统会忽略这一项。
+				NSAppTransportSecurity: {
+					NSAllowsArbitraryLoads: true,
+				},
+				UIAppFonts: ['MaterialDesignIcons.ttf'],
+			},
 		},
 		updates: {
 			// Fork Nightly builds must use their embedded bundle, including over cached upstream OTA.

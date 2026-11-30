@@ -36,7 +36,9 @@ interface DynamicFeedItemProps {
 
 const formatCount = (value: number) => {
 	if (value >= 100_000_000) return `${(value / 100_000_000).toFixed(1)}亿`
+
 	if (value >= 10_000) return `${(value / 10_000).toFixed(1)}万`
+
 	return value > 0 ? String(value) : ''
 }
 
@@ -53,6 +55,7 @@ export default memo(function DynamicFeedItem({
 	const archiveSource = getBilibiliDynamicArchiveSource(item)
 	const archive = archiveSource?.archive
 	const track = useMemo(() => mapBilibiliDynamicItemToTrack(item), [item])
+
 	const menuActions = useMenuActions(
 		track
 			? trackMenuItems(track).map((menuItem) => ({
@@ -61,9 +64,11 @@ export default memo(function DynamicFeedItem({
 				}))
 			: [],
 	)
+
 	const [isLiked, setIsLiked] = useState(stat?.like.status === true)
 	const [likeCount, setLikeCount] = useState(stat?.like.count ?? 0)
 	const [thumbUpBurstSignal, setThumbUpBurstSignal] = useState(0)
+
 	const { mutate: modifyThumb, isPending: isThumbPending } =
 		useModifyDynamicThumb()
 
@@ -76,6 +81,7 @@ export default memo(function DynamicFeedItem({
 		item.modules.module_dynamic.desc?.text ??
 		item.modules.module_dynamic.major?.opus?.summary.text ??
 		''
+
 	const timeDisplay =
 		author.pub_time || formatRelativeTime(author.pub_ts * 1000)
 

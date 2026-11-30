@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { decode } from 'he'
-import { useMemo, useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Appbar, Text, useTheme } from 'react-native-paper'
 
@@ -21,7 +21,7 @@ import { useSearchResults } from '@/hooks/queries/bilibili/search'
 import { useScreenTransitionReady } from '@/hooks/router/useScreenTransitionReady'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { useDoubleTapScrollToTop } from '@/hooks/ui/useDoubleTapScrollToTop'
-import { analyticsService } from '@/lib/services/analyticsService'
+import { MAX_WIDTH } from '@/hooks/ui/useResponsiveLayout'
 import type { BilibiliSearchVideo } from '@/types/apis/bilibili'
 import type { BilibiliTrack, Track } from '@/types/core/media'
 import { formatMMSSToSeconds } from '@/utils/time'
@@ -61,6 +61,7 @@ export default function SearchResultsPage() {
 	const router = useRouter()
 
 	const { selected, selectMode, toggle, enterSelectMode } = useTrackSelection()
+
 	const selection = useMemo(
 		() => ({
 			active: selectMode,
@@ -70,6 +71,7 @@ export default function SearchResultsPage() {
 		}),
 		[selectMode, selected, toggle, enterSelectMode],
 	)
+
 	const [refreshing, setRefreshing] = useState(false)
 	const openModal = useModalStore((state) => state.open)
 
@@ -85,12 +87,6 @@ export default function SearchResultsPage() {
 		fetchNextPage,
 	} = useSearchResults(query)
 
-	useEffect(() => {
-		if (query) {
-			void analyticsService.logSearch('global')
-		}
-	}, [query])
-
 	const { trackMenuItems, playTrack } = useSearchInteractions()
 
 	const uniqueSearchData = useMemo(() => {
@@ -99,6 +95,7 @@ export default function SearchResultsPage() {
 		}
 
 		const allTracks = searchData.pages.flatMap((page) => page.result)
+
 		const uniqueMap = new Map(
 			allTracks.map((track) => [
 				track.bvid,
@@ -108,7 +105,9 @@ export default function SearchResultsPage() {
 				},
 			]),
 		)
+
 		const uniqueTracks = [...uniqueMap.values()]
+
 		return uniqueTracks.map(mapApiItemToTrack)
 	}, [searchData])
 
@@ -134,11 +133,14 @@ export default function SearchResultsPage() {
 				{selectMode ? (
 					<>
 						<Appbar.Action
+							testID='remote-playlist-batch-add'
 							icon='playlist-plus'
 							onPress={() => {
 								const payloads = []
+
 								for (const id of selected) {
 									const track = uniqueSearchData.find((t) => t.id === id)
+
 									if (track) {
 										payloads.push({
 											track: track as Track,
@@ -146,6 +148,7 @@ export default function SearchResultsPage() {
 										})
 									}
 								}
+
 								openModal('BatchAddTracksToLocalPlaylist', {
 									payloads,
 								})
@@ -230,6 +233,9 @@ const styles = StyleSheet.create({
 	},
 	listContainer: {
 		flex: 1,
+		width: '100%',
+		maxWidth: MAX_WIDTH.content,
+		alignSelf: 'center',
 	},
 	emptyListText: {
 		paddingVertical: 32,

@@ -40,9 +40,11 @@ const isRemoteUrl = (value: string | null | undefined): value is string =>
 const extensionFromUrl = (url: string): string => {
 	try {
 		const pathname = new URL(url).pathname
+
 		const match = pathname.match(
 			/\.(png|jpe?g|webp|gif|bin|zip|mp4|json|svga)(?=$|[.@])/i,
 		)
+
 		return match?.[0].toLowerCase() ?? '.bin'
 	} catch {
 		return '.bin'
@@ -54,6 +56,7 @@ const collectRemoteUrls = (manifest: SkinAssetDeclaration): string[] => {
 
 	for (const card of manifest.cards) {
 		urls.push(card.img)
+
 		if (card.video_list) urls.push(card.video_list[0])
 	}
 
@@ -133,10 +136,13 @@ export const getDownloadedManifestAssetPath = (
 	url: string | null | undefined,
 ): string | null => {
 	if (!url) return null
+
 	if (!isRemoteUrl(url)) return url
 
 	const index = collectRemoteUrls(manifest).indexOf(url)
+
 	if (index < 0) return url
+
 	return `asset-${String(index).padStart(4, '0')}${extensionFromUrl(url)}`
 }
 
@@ -170,18 +176,21 @@ export const downloadManifestAssets = ({
 	return ResultAsync.fromPromise(
 		(async () => {
 			const urls = collectRemoteUrls(manifest)
+
 			const plan = urls.map((url, index) => ({
 				localPath: `asset-${String(index).padStart(4, '0')}${extensionFromUrl(url)}`,
 				url,
 			}))
+
 			const mapping: Record<string, string> = {}
+
 			for (const item of plan) {
 				mapping[item.url] = item.localPath
 			}
 
-			log.debug('[download] collected remote URLs', {
-				count: urls.length,
-				remoteCount: urls.filter((u) => /^https?:\/\//.test(u)).length,
+			log.debug('theme.download.urls_collected', {
+				'theme.count': urls.length,
+				'theme.remote_count': urls.filter((u) => /^https?:\/\//.test(u)).length,
 			})
 
 			if (!outputDirectory.exists) {
@@ -194,6 +203,7 @@ export const downloadManifestAssets = ({
 			const concurrency = Math.min(4, Math.max(1, total))
 			const downloadController = new AbortController()
 			const failures: unknown[] = []
+
 			const abortFromCaller = () => {
 				downloadController.abort(signal?.reason)
 			}
@@ -248,13 +258,16 @@ export const downloadManifestAssets = ({
 			try {
 				// Every worker must settle before the caller is allowed to delete temp files.
 				await Promise.all(Array.from({ length: concurrency }, downloadNext))
+
 				if (failures.length > 0) throw failures[0]
+
 				if (downloadController.signal.aborted) throw new Error('下载已取消')
 
-				log.debug('[download] all assets downloaded', {
-					count: completed,
-					total,
+				log.debug('theme.download.completed', {
+					'theme.count': completed,
+					'theme.total': total,
 				})
+
 				return { mapping }
 			} finally {
 				signal?.removeEventListener('abort', abortFromCaller)

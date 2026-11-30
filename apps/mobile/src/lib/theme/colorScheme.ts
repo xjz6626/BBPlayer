@@ -9,6 +9,7 @@ export function normalizeSkinColorMode(
 	colorMode: string | null | undefined,
 ): ResolvedColorScheme | null {
 	const normalized = colorMode?.trim().toLowerCase()
+
 	return normalized === 'light' || normalized === 'dark' ? normalized : null
 }
 
@@ -24,12 +25,13 @@ export function getColorSchemePreference(
 	skinColorScheme: ResolvedColorScheme | null,
 ): ResolvedColorScheme | null {
 	if (skinColorScheme) return skinColorScheme
+
 	return themeMode === 'system' ? null : themeMode
 }
 
 export function resolveColorScheme(
 	preference: ResolvedColorScheme | null,
-	systemColorScheme: ColorSchemeName,
+	systemColorScheme: ColorSchemeName | null,
 ): ResolvedColorScheme {
 	return preference ?? (systemColorScheme === 'dark' ? 'dark' : 'light')
 }

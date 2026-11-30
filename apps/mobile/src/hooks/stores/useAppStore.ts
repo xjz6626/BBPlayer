@@ -8,7 +8,6 @@ import { immer } from 'zustand/middleware/immer'
 
 import { alert } from '@/components/modals/AlertModal'
 import { expoDb } from '@/lib/db/db'
-import { analyticsService } from '@/lib/services/analyticsService'
 import type { AppState, Settings } from '@/types/core/appStore'
 import type { StorageKey } from '@/types/storage'
 import log from '@/utils/log'
@@ -51,6 +50,7 @@ export const parseCookieToObject = (
 	if (!cookie?.trim()) {
 		return ok({})
 	}
+
 	try {
 		const cookieObj = parseCookie.parseCookie(cookie)
 		const sanitizedObj: Record<string, string> = {}
@@ -60,6 +60,7 @@ export const parseCookieToObject = (
 			if (value === undefined) {
 				return err(new Error(`无效的 cookie 字符串：值为 undefined：${value}`))
 			}
+
 			const trimmedKey = key.trim()
 			const trimmedValue = value.trim()
 
@@ -134,9 +135,11 @@ export const useAppStore = create<AppState>()(
 					enableSpectrumVisualizer: false,
 					themeMode: 'system',
 					playerBackgroundStyle: 'gradient',
+					pureWhiteBackground: false,
 					nowPlayingBarStyle: 'float',
 					lyricSource: 'netease',
 					enableVerbatimLyrics: true,
+					enableAppleStyleLyrics: true,
 					enableDataCollection: true,
 					downloadMaxParallelTasks: 1,
 					enableMinimalistMode: false,
@@ -149,11 +152,13 @@ export const useAppStore = create<AppState>()(
 
 				hasBilibiliCookie: () => {
 					const { bilibiliCookie } = get()
+
 					return !!bilibiliCookie && Object.keys(bilibiliCookie).length > 0
 				},
 
 				setBilibiliCookie: (cookieString) => {
 					const result = parseCookieToObject(cookieString)
+
 					if (result.isErr()) {
 						return err(result.error)
 					}
@@ -163,7 +168,7 @@ export const useAppStore = create<AppState>()(
 						state.bilibiliCookie = cookieObj
 					})
 					Orpheus.setBilibiliCookie(serializeCookieObject(cookieObj))
-					logger.info('设置 cookie 到 orpheus')
+					logger.info('player.cookie.set')
 
 					return ok(undefined)
 				},
@@ -176,7 +181,8 @@ export const useAppStore = create<AppState>()(
 						state.bilibiliCookie = newCookie
 					})
 					Orpheus.setBilibiliCookie(serializeCookieObject(newCookie))
-					logger.info('更新 cookie 到 orpheus')
+					logger.info('player.cookie.updated')
+
 					return ok(undefined)
 				},
 
@@ -228,6 +234,7 @@ export const useAppStore = create<AppState>()(
 							updates.downloadMaxParallelTasks,
 						)
 					}
+
 					if (updates.allowSimultaneousPlayback !== undefined) {
 						void Orpheus.setAllowSimultaneousPlayback(
 							updates.allowSimultaneousPlayback,
@@ -239,7 +246,6 @@ export const useAppStore = create<AppState>()(
 					set((state) => {
 						state.settings.enableDataCollection = value
 					})
-					void analyticsService.setAnalyticsCollectionEnabled(value)
 
 					alert(
 						'重启？',
@@ -287,6 +293,7 @@ export const useAppStore = create<AppState>()(
 						startupScreen?: unknown
 					}
 				}
+
 				let migratedState = state
 
 				if (version < 2) {
@@ -296,6 +303,7 @@ export const useAppStore = create<AppState>()(
 						bbplayerAccount: null,
 					}
 				}
+
 				if (version < 3) {
 					migratedState = {
 						...migratedState,
@@ -306,6 +314,7 @@ export const useAppStore = create<AppState>()(
 						},
 					}
 				}
+
 				if (version < 4) {
 					const legacySettings = migratedState.settings
 					Orpheus.isSpectrumVisualizerEnabled =
@@ -330,6 +339,7 @@ export const useAppStore = create<AppState>()(
 					const { settings } = migratePlayerBackgroundToFluid(
 						migratedState.settings,
 					)
+
 					migratedState = { ...migratedState, settings }
 				}
 
@@ -359,6 +369,7 @@ export const useAppStore = create<AppState>()(
 					if (oldSentry === false || oldAnalytics === false) {
 						mergedState.settings.enableDataCollection = false
 					}
+
 					// @ts-expect-error -- cleanup
 					delete mergedState.settings.enableSentryReport
 					// @ts-expect-error -- cleanup
@@ -369,14 +380,16 @@ export const useAppStore = create<AppState>()(
 
 				// Note: Migration logic is kept within merge to handle one-time transfer from old MMKV keys.
 				// This runs only once when app-storage is missing.
-				logger.info('没找到 "app-storage" 存储项. 检查旧的 MMKV 键并尝试迁移')
+				logger.info('settings.migration.started')
 				let hasOldData = false
 				const migratedState = { ...currentState }
 
 				try {
 					const oldCookieStr = storage.getString('bilibili_cookie')
+
 					if (oldCookieStr) {
 						const cookieResult = parseCookieToObject(oldCookieStr)
+
 						if (cookieResult.isOk()) {
 							migratedState.bilibiliCookie = cookieResult.value
 							hasOldData = true
@@ -384,13 +397,14 @@ export const useAppStore = create<AppState>()(
 					}
 
 					const oldToken = storage.getString('bbplayer_jwt')
+
 					if (oldToken) {
 						migratedState.bbplayerToken = oldToken
 						hasOldData = true
 						storage.remove('bbplayer_jwt')
 					}
 				} catch (e) {
-					logger.error('解析并迁移旧的 bilibili 数据失败', e)
+					logger.error('settings.migration.account_failed', {}, e)
 				}
 
 				const migratedSettings = { ...currentState.settings }
@@ -403,6 +417,7 @@ export const useAppStore = create<AppState>()(
 						type: 'boolean' | 'string' | 'number',
 					) => {
 						let value
+
 						switch (type) {
 							case 'boolean':
 								// @ts-expect-error -- ts 无法理解这里
@@ -419,6 +434,7 @@ export const useAppStore = create<AppState>()(
 							default:
 								break
 						}
+
 						if (value !== undefined && value !== null) {
 							// @ts-expect-error -- ts 无法理解这里
 							migratedSettings[settingName] = value
@@ -437,12 +453,13 @@ export const useAppStore = create<AppState>()(
 
 					const { migrated: bgStyleMigrated } =
 						migratePlayerBackgroundToFluid(migratedSettings)
+
 					if (bgStyleMigrated) {
 						migratedSettings.playerBackgroundStyle = 'fluid'
 						hasOldSettings = true
 					}
 				} catch (e) {
-					logger.error('迁移设置项失败', e)
+					logger.error('settings.migration.failed', {}, e)
 				}
 
 				if (hasOldSettings) {
@@ -451,11 +468,13 @@ export const useAppStore = create<AppState>()(
 				}
 
 				if (!hasOldData) {
-					logger.info('没有旧数据，使用默认值')
+					logger.info('settings.migration.defaults')
+
 					return currentState
 				}
 
-				logger.info('迁移旧数据成功！')
+				logger.info('settings.migration.completed')
+
 				return migratedState
 			},
 		},

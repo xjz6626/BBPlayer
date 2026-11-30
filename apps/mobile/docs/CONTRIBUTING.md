@@ -22,9 +22,13 @@ pnpm install
 
 你可以通过 `.env.local` 文件或 export 命令配置以下环境变量：
 
-- **SENTRY_AUTH_TOKEN**: (可选) Sentry 错误追踪。
+- **SENTRY_AUTH_TOKEN**: (可选) Sentry 符号表上传。
   - **dev 构建**: 不需要此 Token
   - **production / preview 构建**: 需要真实 Token 以上传符号表。
+- **EXPO_PUBLIC_SENTRY_DSN**: (可选) Sentry 事件上报地址。
+  - 不设置时 Sentry 完全关闭：不会初始化 SDK，也不会上报任何事件。
+  - 只在官方构建流程中通过 CI Secret 注入；fork 或自行构建无需配置，请勿复用官方 DSN。
+- **EXPO_PUBLIC_OTA_COMMIT**: (无需配置) 只由热更新 CI 设置，写入 Sentry 的 `app.ota.commit` 属性，用来区分热更新（Sentry release 固定跟原生包走）。
 
 ### 4. 构建基座 (Development Build)
 
@@ -56,24 +60,12 @@ cd apps/mobile
 pnpm expo start
 ```
 
-> [!IMPORTANT]
-> **Firebase 配置 (Firebase Configuration)**
->
-> 项目包含模拟的 Firebase 配置文件 (`google-services.json` 和 `GoogleService-Info.plist`)，你可以直接运行项目。
->
-> 如果你需要使用真实的 Firebase 功能（如 Analytics），请将你的真实配置文件重命名为：
->
-> - `google-services.real.json`
-> - `GoogleService-Info.real.plist`
->
-> 并放在 `apps/mobile/assets/config/google-services/` 目录下。使用 eas 构建时会自动优先使用真实文件。（如果不使用 eas 构建，则需要在放置真实文件后，运行 `npx expo prebuild --clean`）
-
 ## 📂 文档导航
 
 为了更好地理解项目，建议按以下顺序阅读文档：
 
 1.  **[架构指南 (ARCHITECTURE.md)](./ARCHITECTURE.md)**: 必读。了解项目的核心架构、分层模式（Facade/Service）以及目录结构。
-2.  **[开发规范 (BEST_PRACTICES.md)](./BEST_PRACTICES.md)**: 了解 UI 开发优化（FlashList）、代码风格等最佳实践。
+2.  **[开发规范 (BEST_PRACTICES.md)](./BEST_PRACTICES.md)**: 了解 UI 开发优化（LegendList）、代码风格等最佳实践。
 3.  **[发版流程 (RELEASE.md)](./RELEASE.md)**: 版本发布的操作指南。
 4.  **[技术债与路线图 (TECHNICAL_DEBT.md)](./TECHNICAL_DEBT.md)**: 了解当前已知问题和待改进项。
 

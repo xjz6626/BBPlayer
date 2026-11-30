@@ -4,7 +4,6 @@ packages:
   - packages/*
   - packages/*/example
 allowBuilds:
-  '@firebase/util': true
   '@sentry/cli': true
   esbuild: true
   lefthook: true
@@ -19,30 +18,24 @@ allowBuilds:
   tree-sitter-javascript: true
   tree-sitter-typescript: true
 minimumReleaseAgeExclude:
-  - expo-eas-client@57.0.3
-  - expo-updates@57.0.23
-  - lucide-react@1.39.0
-  - '@lodev09/react-native-true-sheet@4.0.0-beta.16'
-  - '@legendapp/list@3.4.0'
-  - '@expo/cli@57.0.27'
-  - '@expo/router-server@57.0.11'
-  - babel-preset-expo@57.0.13
-  - expo-modules-core@57.0.21
-  - expo-modules-jsi@57.1.1
-  - expo@57.0.25
-  - '@expo/ui@57.0.22'
-  - expo-app-metrics@57.0.21
-  - expo-build-properties@57.0.22
-  - expo-glass-effect@57.0.4
-  - expo-insights@57.0.20
-  - expo-linking@57.0.11
-  - expo-observe@57.0.24
-  - expo-router@57.0.23
-  - expo-sharing@57.0.22
+  - '@astrojs/internal-helpers@0.13.2'
+  - '@astrojs/markdown-remark@7.3.7'
+  - '@astrojs/markdown-satteri@0.4.8'
+  - '@astrojs/runtime@0.1.0'
+  - '@astrojs/vite-plugin-astro@0.1.1'
+  - astro@7.4.10
+  - miniflare@5.20261110.0-beta
+  - wrangler@4.160.0
 patchedDependencies:
   '@ark/schema': patches/@ark__schema.patch
-  expo-updates@57.0.23: patches/expo-updates@57.0.23.patch
-  metro-runtime@0.84.5: patches/metro-runtime@0.84.5.patch
-  metro@0.84.5: patches/metro@0.84.5.patch
-  react-native-pager-view@9.0.4: patches/react-native-pager-view@9.0.4.patch
+  '@nandorojo/galeria@3.1.0': patches/@nandorojo__galeria@3.1.0.patch
+  '@react-native-masked-view/masked-view': patches/@react-native-masked-view__masked-view.patch
+  expo-updates@58.0.21: patches/expo-updates@58.0.21.patch
+  metro-runtime@0.87.1: patches/metro-runtime@0.87.1.patch
+  metro@0.87.1: patches/metro@0.87.1.patch
+  number-flow-react-native@0.5.1: patches/number-flow-react-native@0.5.1.patch
+  react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
+  react-native-pager-view@10.0.0: patches/react-native-pager-view@10.0.0.patch
+  react-native-paper@5.15.4: patches/react-native-paper@5.15.4.patch
+  react-native-screens@4.30.1: patches/react-native-screens@4.30.1.patch
   rn-newarch-svga-player@1.1.16: patches/rn-newarch-svga-player@1.1.16.patch

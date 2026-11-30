@@ -14,6 +14,7 @@ import useActiveSkin from '@/hooks/theme/useActiveSkin'
 export const useHasThemedLoadingAnimation = (): boolean => {
 	const activeSkin = useActiveSkin()
 	const activeLoadingIndex = useSkinStore((state) => state.activeLoadingIndex)
+
 	return Boolean(activeSkin?.loadings[activeLoadingIndex]?.animation)
 }
 
@@ -47,6 +48,7 @@ export const ThemedRefreshIndicator = memo(function ThemedRefreshIndicator({
 	refreshing: boolean
 }) {
 	const hasThemedLoading = useHasThemedLoadingAnimation()
+
 	if (!refreshing || !hasThemedLoading) return null
 
 	return (

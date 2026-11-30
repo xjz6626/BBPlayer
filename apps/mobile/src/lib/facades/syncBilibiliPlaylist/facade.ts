@@ -12,11 +12,11 @@ import {
 } from '@/lib/errors/facade'
 import { createValidationError } from '@/lib/errors/service'
 import type { BilibiliApiError } from '@/lib/errors/thirdparty/bilibili'
-import { analyticsService } from '@/lib/services/analyticsService'
 import type { ArtistService } from '@/lib/services/artistService'
 import generateUniqueTrackKey from '@/lib/services/genKey'
 import type { PlaylistService } from '@/lib/services/playlistService'
 import type { TrackService } from '@/lib/services/trackService'
+import { type TraceParent, traceOperationResult } from '@/lib/tracing'
 import type { BilibiliCollectionAllContents } from '@/types/apis/bilibili'
 import type { BilibiliTrack } from '@/types/core/media'
 import type { Playlist, Track } from '@/types/core/media'
@@ -48,8 +48,12 @@ export class SyncBilibiliPlaylistFacade {
 		bvid: string,
 		cid?: number,
 	): ResultAsync<Track, BilibiliApiError | DatabaseError | ServiceError> {
-		logger.info('开始添加 Track（Bilibili）', { bvid, cid })
+		logger.info('bilibili.track_add.started', {
+			'bilibili.bvid': bvid,
+			'bilibili.cid': cid,
+		})
 		const apiData = this.bilibiliApi.getVideoDetails({ bvid })
+
 		return apiData.andThen((data) => {
 			const trackPayload = {
 				title: data.title,
@@ -68,13 +72,14 @@ export class SyncBilibiliPlaylistFacade {
 					source: 'bilibili' as const,
 				},
 			}
+
 			return this.trackService
 				.findOrCreateTrack(trackPayload)
 				.andTee((track) => {
-					logger.info('添加 Track 成功', {
-						trackId: track.id,
-						title: track.title,
-						source: track.source,
+					logger.info('bilibili.track_add.completed', {
+						'track.id': track.id,
+						'bilibili.title': track.title,
+						'bilibili.source': track.source,
 					})
 				})
 		})
@@ -86,6 +91,7 @@ export class SyncBilibiliPlaylistFacade {
 	 */
 	public addTrackToLocal(track: Track) {
 		if (!track.artist) return errAsync(createValidationError('artist 不存在'))
+
 		return this.artistService
 			.findOrCreateArtist({
 				name: track.artist.name,
@@ -106,6 +112,7 @@ export class SyncBilibiliPlaylistFacade {
 		const distinctTracks = Array.from(
 			new Map(tracks.map((track) => [track.uniqueKey, track])).values(),
 		)
+
 		if (distinctTracks.length === 0) return okAsync<BilibiliTrack[]>([])
 
 		const keyedTracksResult = Result.combine(
@@ -116,9 +123,11 @@ export class SyncBilibiliPlaylistFacade {
 				})),
 			),
 		)
+
 		if (keyedTracksResult.isErr()) {
 			return errAsync(keyedTracksResult.error)
 		}
+
 		const keyedTracks = keyedTracksResult.value
 
 		for (const { track } of keyedTracks) {
@@ -135,6 +144,7 @@ export class SyncBilibiliPlaylistFacade {
 			this.db.transaction(async (tx) => {
 				const artistSvc = this.artistService.withDB(tx)
 				const trackSvc = this.trackService.withDB(tx)
+
 				const artistResult = await artistSvc.findOrCreateManyRemoteArtists(
 					keyedTracks.map(({ track }) => ({
 						name: track.artist!.name,
@@ -144,6 +154,7 @@ export class SyncBilibiliPlaylistFacade {
 						signature: track.artist!.signature,
 					})),
 				)
+
 				if (artistResult.isErr()) throw artistResult.error
 				const artistMap = artistResult.value
 
@@ -154,15 +165,18 @@ export class SyncBilibiliPlaylistFacade {
 					})),
 					'bilibili',
 				)
+
 				if (trackResult.isErr()) throw trackResult.error
 				const trackMap = trackResult.value
 
 				return keyedTracks.map(({ track, uniqueKey }) => {
 					const trackId = trackMap.get(uniqueKey)
 					const artist = artistMap.get(track.artist!.remoteId!)
+
 					if (!trackId || !artist) {
 						throw createValidationError(`歌曲 ${uniqueKey} 批量入库后无法回查`)
 					}
+
 					return {
 						...track,
 						id: trackId,
@@ -184,18 +198,33 @@ export class SyncBilibiliPlaylistFacade {
 	/** 合集单次读取，系列逐页读取，两者只共享入库事务。 */
 	public syncCollection(
 		collectionId: number,
+		parent?: TraceParent,
 	): ResultAsync<number, BilibiliApiError | FacadeError> {
 		const syncKey = `collection::${collectionId}`
+
 		if (this.syncingIds.has(syncKey)) {
 			return errAsync(createSyncTaskAlreadyRunningError())
 		}
+
 		this.syncingIds.add(syncKey)
+
 		try {
-			return this.bilibiliApi
-				.getCollectionAllContents({ collectionId })
-				.andThen((contents) =>
-					this.saveRemoteMediaList(contents, collectionId, 'collection'),
-				)
+			return traceOperationResult(
+				{ name: 'sync.bilibili_collection', op: 'task' },
+				(span) =>
+					this.bilibiliApi
+						.withTrace(span)
+						.getCollectionAllContents({ collectionId })
+						.andThen((contents) =>
+							this.saveRemoteMediaList(
+								contents,
+								collectionId,
+								'collection',
+								span,
+							),
+						),
+				parent,
+			)
 				.andTee(() => {
 					this.syncingIds.delete(syncKey)
 				})
@@ -211,29 +240,48 @@ export class SyncBilibiliPlaylistFacade {
 	public syncSeries(
 		seriesId: number,
 		onProgress?: (progress: PlaylistSyncProgress) => void,
+		parent?: TraceParent,
 	): ResultAsync<number, BilibiliApiError | FacadeError> {
 		const syncKey = `series::${seriesId}`
+
 		if (this.syncingIds.has(syncKey)) {
 			return errAsync(createSyncTaskAlreadyRunningError())
 		}
+
 		this.syncingIds.add(syncKey)
 		onProgress?.({ stage: 'fetching_metadata', message: '正在获取系列信息...' })
+
 		try {
-			return this.bilibiliApi
-				.getSeriesAllContents({
-					seriesId,
-					onPage: (loaded, total) =>
-						onProgress?.({
-							stage: 'fetching_details',
-							message: `已获取 ${loaded}/${total} 首`,
-							current: loaded,
-							total,
+			return traceOperationResult(
+				{ name: 'sync.bilibili_series', op: 'task' },
+				(span) =>
+					this.bilibiliApi
+						.withTrace(span)
+						.getSeriesAllContents({
+							seriesId,
+							onPage: (loaded, total) =>
+								onProgress?.({
+									stage: 'fetching_details',
+									message: `已获取 ${loaded}/${total} 首`,
+									current: loaded,
+									total,
+								}),
+						})
+						.andThen((contents) => {
+							onProgress?.({
+								stage: 'saving',
+								message: '正在保存系列到本地...',
+							})
+
+							return this.saveRemoteMediaList(
+								contents,
+								seriesId,
+								'series',
+								span,
+							)
 						}),
-				})
-				.andThen((contents) => {
-					onProgress?.({ stage: 'saving', message: '正在保存系列到本地...' })
-					return this.saveRemoteMediaList(contents, seriesId, 'series')
-				})
+				parent,
+			)
 				.andTee(() => {
 					this.syncingIds.delete(syncKey)
 				})
@@ -250,12 +298,15 @@ export class SyncBilibiliPlaylistFacade {
 		contents: BilibiliCollectionAllContents,
 		remoteId: number,
 		type: 'collection' | 'series',
+		trace: TraceParent,
 	): ResultAsync<number, FacadeError> {
-		logger.info('获取播放列表详情成功', {
-			title: contents.info.title,
-			total: contents.medias?.length ?? 0,
+		logger.info('bilibili.playlist.fetched', {
+			'bilibili.title': contents.info.title,
+			'bilibili.total': contents.medias?.length ?? 0,
 		})
 		const medias = contents.medias ?? []
+		trace?.setAttribute('sync.remote_track_count', medias.length)
+
 		if (medias.length === 0) {
 			return errAsync(
 				createFacadeError(
@@ -264,17 +315,19 @@ export class SyncBilibiliPlaylistFacade {
 				),
 			)
 		}
+
 		return ResultAsync.fromPromise(
 			this.db.transaction(async (tx) => {
-				const playlistSvc = this.playlistService.withDB(tx)
-				const trackSvc = this.trackService.withDB(tx)
-				const artistSvc = this.artistService.withDB(tx)
+				const playlistSvc = this.playlistService.withTrace(trace).withDB(tx)
+				const trackSvc = this.trackService.withTrace(trace).withDB(tx)
+				const artistSvc = this.artistService.withTrace(trace).withDB(tx)
 
 				const playlistArtistId = await artistSvc.findOrCreateArtist({
 					name: contents.info.upper.name,
 					source: 'bilibili',
 					remoteId: String(contents.info.upper.mid),
 				})
+
 				if (playlistArtistId.isErr()) throw playlistArtistId.error
 
 				const playlistRes = await playlistSvc.findOrCreateRemotePlaylist({
@@ -285,12 +338,14 @@ export class SyncBilibiliPlaylistFacade {
 					remoteSyncId: remoteId,
 					authorId: playlistArtistId.value.id,
 				})
+
 				if (playlistRes.isErr()) throw playlistRes.error
-				logger.debug('step 2: 创建 playlist 和其对应的 artist 信息完成', {
-					id: playlistRes.value.id,
+				logger.debug('bilibili.playlist.created', {
+					'bilibili.id': playlistRes.value.id,
 				})
 
 				const uniqueArtists = new Map<number, { name: string }>()
+
 				for (const media of medias) {
 					if (!uniqueArtists.has(media.upper.mid)) {
 						uniqueArtists.set(media.upper.mid, {
@@ -307,10 +362,11 @@ export class SyncBilibiliPlaylistFacade {
 						avatarUrl: undefined,
 					})),
 				)
+
 				if (artistRes.isErr()) throw artistRes.error
 				const localArtistIdMap = artistRes.value
-				logger.debug('step 3: 创建 artist 完成', {
-					uniqueCount: uniqueArtists.size,
+				logger.debug('bilibili.playlist.artists_created', {
+					'bilibili.unique_count': uniqueArtists.size,
 				})
 
 				const tracksCreateResult = await trackSvc.findOrCreateManyTracks(
@@ -329,10 +385,11 @@ export class SyncBilibiliPlaylistFacade {
 					})),
 					'bilibili',
 				)
+
 				if (tracksCreateResult.isErr()) throw tracksCreateResult.error
 				const trackIds = Array.from(tracksCreateResult.value.values())
-				logger.debug('step 4: 创建 tracks 完成', {
-					total: trackIds.length,
+				logger.debug('bilibili.playlist.tracks_created', {
+					'bilibili.total': trackIds.length,
 				})
 
 				// 我们不需要去更新 lastSyncedAt 字段，因为在 replacePlaylistAllTracks 中会更新
@@ -340,19 +397,17 @@ export class SyncBilibiliPlaylistFacade {
 					playlistRes.value.id,
 					trackIds,
 				)
+
 				if (replaceResult.isErr()) {
 					throw replaceResult.error
 				}
-				logger.debug('step 5: 替换 playlist 中所有 tracks 完成')
-				logger.info('同步播放列表完成', {
-					remoteId: contents.info.id,
-					playlistId: playlistRes.value.id,
+
+				logger.debug('bilibili.playlist.tracks_replaced')
+				logger.info('bilibili.playlist.synced', {
+					'bilibili.remote_id': contents.info.id,
+					'playlist.id': playlistRes.value.id,
 				})
-				void analyticsService.logPlaylistSync(
-					'sync_bilibili',
-					type,
-					trackIds.length,
-				)
+
 				return playlistRes.value.id
 			}),
 			(e) =>
@@ -372,109 +427,138 @@ export class SyncBilibiliPlaylistFacade {
 	 */
 	public syncMultiPageVideo(
 		bvid: string,
+		parent?: TraceParent,
 	): ResultAsync<number, BilibiliApiError | FacadeError> {
-		if (this.syncingIds.has(`multiPage::${bvid}`)) {
-			logger.info('已有同步任务在进行，跳过', {
-				type: 'multi_page',
-				bvid,
+		const syncKey = `multiPage::${bvid}`
+
+		if (this.syncingIds.has(syncKey)) {
+			logger.info('bilibili.multi_page.sync_skipped', {
+				'bilibili.type': 'multi_page',
+				'bilibili.bvid': bvid,
 			})
+
 			return errAsync(createSyncTaskAlreadyRunningError())
 		}
+
+		this.syncingIds.add(syncKey)
+
 		try {
-			this.syncingIds.add(`multiPage::${bvid}`)
 			logger = log.extend('[Facade/SyncMultiPageVideo: ' + bvid + ']')
-			logger.info('开始同步多集视频', { bvid })
-			return this.bilibiliApi
-				.getVideoDetails({ bvid })
-				.andTee(() =>
-					logger.debug('step 1: 调用 bilibiliapi getVideoDetails 完成'),
-				)
-				.andThen((data) => {
-					logger.info('获取多集视频详情成功', {
-						title: data.title,
-						pages: data.pages.length,
-					})
-					return ResultAsync.fromPromise(
-						this.db.transaction(async () => {
-							const playlistSvc = this.playlistService.withDB(this.db)
-							const trackSvc = this.trackService.withDB(this.db)
-							const artistSvc = this.artistService.withDB(this.db)
+			logger.info('bilibili.multi_page.sync_started', { 'bilibili.bvid': bvid })
 
-							const playlistAuthor = await artistSvc.findOrCreateArtist({
-								name: data.owner.name,
-								source: 'bilibili',
-								remoteId: String(data.owner.mid),
-								avatarUrl: data.owner.face,
-							})
-							if (playlistAuthor.isErr()) throw playlistAuthor.error
-
-							const playlistRes = await playlistSvc.findOrCreateRemotePlaylist({
-								title: data.title,
-								description: data.desc,
-								coverUrl: data.pic,
-								type: 'multi_page',
-								remoteSyncId: bv2av(bvid),
-								authorId: playlistAuthor.value.id,
-							})
-							if (playlistRes.isErr()) throw playlistRes.error
-							logger.debug('step 2: 创建 playlist 和其对应的 artist 信息完成', {
-								id: playlistRes.value.id,
-							})
-
-							const trackCreateResult = await trackSvc.findOrCreateManyTracks(
-								data.pages.map((page) => ({
-									title: page.part,
-									source: 'bilibili',
-									bilibiliMetadata: {
-										bvid: bvid,
-										isMultiPage: true,
-										cid: page.cid,
-										videoIsValid: true,
-										mainTrackTitle: data.title,
-									},
-									coverUrl: data.pic,
-									duration: page.duration,
-									artistId: playlistAuthor.value.id,
-								})),
-								'bilibili',
-							)
-							if (trackCreateResult.isErr()) throw trackCreateResult.error
-							const trackIds = Array.from(trackCreateResult.value.values())
-							logger.debug('step 3: 创建 tracks 完成', {
-								total: trackIds.length,
-							})
-
-							// 我们不需要去更新 lastSyncedAt 字段，因为在 replacePlaylistAllTracks 中会更新
-							const replaceResult = await playlistSvc.replacePlaylistAllTracks(
-								playlistRes.value.id,
-								trackIds,
-							)
-							if (replaceResult.isErr()) {
-								throw replaceResult.error
-							}
-							logger.debug('step 4: 替换 playlist 中所有 tracks 完成')
-							logger.info('同步合集完成', {
-								remoteId: bv2av(bvid),
-								playlistId: playlistRes.value.id,
-							})
-
-							void analyticsService.logPlaylistSync(
-								'sync_bilibili',
-								'multi_page',
-								trackIds.length,
-							)
-
-							return playlistRes.value.id
-						}),
-						(e) =>
-							createFacadeError('SyncMultiPageFailed', '同步多集视频失败', {
-								cause: e,
-							}),
-					)
+			// 锁要等异步任务结束才释放，不能放在同步的 finally 里
+			return traceOperationResult(
+				{ name: 'sync.bilibili_multi_page', op: 'task' },
+				(span) => this.syncMultiPageVideoImpl(bvid, span),
+				parent,
+			)
+				.andTee(() => {
+					this.syncingIds.delete(syncKey)
 				})
-		} finally {
-			this.syncingIds.delete(`multiPage::${bvid}`)
+				.orTee(() => {
+					this.syncingIds.delete(syncKey)
+				})
+		} catch (error) {
+			this.syncingIds.delete(syncKey)
+			throw error
 		}
+	}
+
+	private syncMultiPageVideoImpl(
+		bvid: string,
+		span: TraceParent,
+	): ResultAsync<number, BilibiliApiError | FacadeError> {
+		return this.bilibiliApi
+			.withTrace(span)
+			.getVideoDetails({ bvid })
+			.andTee(() => logger.debug('bilibili.multi_page.fetched'))
+			.andThen((data) => {
+				span?.setAttribute('sync.remote_track_count', data.pages.length)
+				logger.info('bilibili.multi_page.details_loaded', {
+					'bilibili.title': data.title,
+					'bilibili.pages': data.pages.length,
+				})
+
+				return ResultAsync.fromPromise(
+					this.db.transaction(async () => {
+						const playlistSvc = this.playlistService
+							.withTrace(span)
+							.withDB(this.db)
+
+						const trackSvc = this.trackService.withTrace(span).withDB(this.db)
+						const artistSvc = this.artistService.withTrace(span).withDB(this.db)
+
+						const playlistAuthor = await artistSvc.findOrCreateArtist({
+							name: data.owner.name,
+							source: 'bilibili',
+							remoteId: String(data.owner.mid),
+							avatarUrl: data.owner.face,
+						})
+
+						if (playlistAuthor.isErr()) throw playlistAuthor.error
+
+						const playlistRes = await playlistSvc.findOrCreateRemotePlaylist({
+							title: data.title,
+							description: data.desc,
+							coverUrl: data.pic,
+							type: 'multi_page',
+							remoteSyncId: bv2av(bvid),
+							authorId: playlistAuthor.value.id,
+						})
+
+						if (playlistRes.isErr()) throw playlistRes.error
+						logger.debug('bilibili.multi_page.playlist_created', {
+							'bilibili.id': playlistRes.value.id,
+						})
+
+						const trackCreateResult = await trackSvc.findOrCreateManyTracks(
+							data.pages.map((page) => ({
+								title: page.part,
+								source: 'bilibili',
+								bilibiliMetadata: {
+									bvid: bvid,
+									isMultiPage: true,
+									cid: page.cid,
+									videoIsValid: true,
+									mainTrackTitle: data.title,
+								},
+								coverUrl: data.pic,
+								duration: page.duration,
+								artistId: playlistAuthor.value.id,
+							})),
+							'bilibili',
+						)
+
+						if (trackCreateResult.isErr()) throw trackCreateResult.error
+						const trackIds = Array.from(trackCreateResult.value.values())
+						logger.debug('bilibili.multi_page.tracks_created', {
+							'bilibili.total': trackIds.length,
+						})
+
+						// 我们不需要去更新 lastSyncedAt 字段，因为在 replacePlaylistAllTracks 中会更新
+						const replaceResult = await playlistSvc.replacePlaylistAllTracks(
+							playlistRes.value.id,
+							trackIds,
+						)
+
+						if (replaceResult.isErr()) {
+							throw replaceResult.error
+						}
+
+						logger.debug('bilibili.multi_page.tracks_replaced')
+						logger.info('bilibili.multi_page.synced', {
+							'bilibili.remote_id': bv2av(bvid),
+							'playlist.id': playlistRes.value.id,
+						})
+
+						return playlistRes.value.id
+					}),
+					(e) =>
+						createFacadeError('SyncMultiPageFailed', '同步多集视频失败', {
+							cause: e,
+						}),
+				)
+			})
 	}
 
 	/**
@@ -488,45 +572,60 @@ export class SyncBilibiliPlaylistFacade {
 		favoriteId: number,
 		onProgress?: (progress: PlaylistSyncProgress) => void,
 		expandMultiPage = false,
+		parent?: TraceParent,
 	): Promise<Result<number | undefined, FacadeError | BilibiliApiError>> {
 		const syncKey = `favorite::${favoriteId}`
+
 		if (this.syncingIds.has(syncKey)) {
 			return err(createSyncTaskAlreadyRunningError())
 		}
+
 		const scopedLogger = log.extend('[Facade/SyncFavorite: ' + favoriteId + ']')
+
 		try {
 			this.syncingIds.add(syncKey)
 			onProgress?.({
 				message: '初始化同步任务...',
 				stage: 'initializing',
 			})
-			scopedLogger.info('开始同步收藏夹', { favoriteId })
-			scopedLogger.debug('syncFavorite', { favoriteId })
+			scopedLogger.info('bilibili.favorite.sync_started', {
+				'bilibili.favorite_id': favoriteId,
+			})
+			scopedLogger.debug('bilibili.favorite.sync_requested', {
+				'bilibili.favorite_id': favoriteId,
+			})
 
-			return await runFavoriteSync(
+			return await traceOperationResult(
 				{
-					api: this.bilibiliApi,
-					playlistService: this.playlistService,
-					trackService: this.trackService,
-					artistService: this.artistService,
-					db: this.db,
-					logger: scopedLogger,
-					onProgress,
-					onHiddenVideos: (bvids) => {
-						const tip = `Bilibili 隐藏了被 up 设置为仅自己可见的稿件，却没有更新索引，所以你会看到同步到的歌曲数量少于收藏夹实际显示的数量，具体隐藏稿件：${bvids.join(',')}`
-						scopedLogger.warning(tip)
-						toast.info(tip)
-					},
-					onSynced: (trackCount) => {
-						void analyticsService.logPlaylistSync(
-							'sync_bilibili',
-							'favorite',
-							trackCount,
-						)
-					},
+					name: 'sync.bilibili_favorite',
+					op: 'task',
+					attributes: { 'sync.expand_multi_page': expandMultiPage },
 				},
-				favoriteId,
-				expandMultiPage,
+				(span) =>
+					new ResultAsync(
+						runFavoriteSync(
+							{
+								api: this.bilibiliApi,
+								playlistService: this.playlistService,
+								trackService: this.trackService,
+								artistService: this.artistService,
+								db: this.db,
+								logger: scopedLogger,
+								onProgress,
+								onHiddenVideos: (bvids) => {
+									const tip = `Bilibili 隐藏了被 up 设置为仅自己可见的稿件，却没有更新索引，所以你会看到同步到的歌曲数量少于收藏夹实际显示的数量，具体隐藏稿件：${bvids.join(',')}`
+									scopedLogger.warning('bilibili.favorite.sync_unavailable', {
+										'bilibili.reason': tip,
+									})
+									toast.info(tip)
+								},
+							},
+							favoriteId,
+							expandMultiPage,
+							span,
+						),
+					),
+				parent,
 			)
 		} finally {
 			this.syncingIds.delete(syncKey)
@@ -545,23 +644,34 @@ export class SyncBilibiliPlaylistFacade {
 		type: Playlist['type'],
 		onProgress?: (progress: PlaylistSyncProgress) => void,
 		expandMultiPage = false,
+		parent?: TraceParent,
 	) {
 		switch (type) {
 			case 'favorite': {
-				return this.syncFavorite(remoteSyncId, onProgress, expandMultiPage)
+				return this.syncFavorite(
+					remoteSyncId,
+					onProgress,
+					expandMultiPage,
+					parent,
+				)
 			}
+
 			case 'collection': {
-				return this.syncCollection(remoteSyncId)
+				return this.syncCollection(remoteSyncId, parent)
 			}
+
 			case 'series': {
-				return this.syncSeries(remoteSyncId, onProgress)
+				return this.syncSeries(remoteSyncId, onProgress, parent)
 			}
+
 			case 'multi_page': {
-				return this.syncMultiPageVideo(av2bv(remoteSyncId))
+				return this.syncMultiPageVideo(av2bv(remoteSyncId), parent)
 			}
+
 			case 'local': {
 				return okAsync(undefined)
 			}
+
 			case 'dynamic': {
 				return okAsync(undefined)
 			}

@@ -8,6 +8,7 @@ import { Text, useTheme } from 'react-native-paper'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
 import { useUserSearchResults } from '@/hooks/queries/bilibili/search'
+import useAppStore from '@/hooks/stores/useAppStore'
 import type { BilibiliSearchUser } from '@/types/apis/bilibili'
 
 interface SearchUserHeaderProps {
@@ -18,24 +19,33 @@ const formatFansCount = (count: number): string => {
 	if (count >= 10000) {
 		return `${(count / 10000).toFixed(1)}万`
 	}
+
 	return String(count)
 }
 
 const sanitizeHtmlString = (str: string): string => {
 	if (!str) return ''
+
 	return decode(str.replace(/<em[^>]*>|<\/em>/g, ''))
 }
 
 export function SearchUserHeader({ query }: SearchUserHeaderProps) {
 	const { colors } = useTheme()
+
+	const pureWhiteBackground = useAppStore(
+		(state) => state.settings.pureWhiteBackground,
+	)
+
 	const router = useRouter()
 	const { data, isPending, isError } = useUserSearchResults(query)
 
 	// Curated premium mixed colors for card background based on active theme
-	const singleCardBg = Color(colors.elevation.level1)
-		.mix(Color(colors.primary), 0.06)
-		.rgb()
-		.string()
+	const singleCardBg = pureWhiteBackground
+		? colors.background
+		: Color(colors.elevation.level1)
+				.mix(Color(colors.primary), 0.06)
+				.rgb()
+				.string()
 
 	const scrollCardBg = Color(colors.surfaceVariant).alpha(0.6).rgb().string()
 
@@ -133,6 +143,7 @@ export function SearchUserHeader({ query }: SearchUserHeaderProps) {
 
 	if (users.length === 1) {
 		const user = users[0]
+
 		const avatarUrl = user.upic.startsWith('//')
 			? `https:${user.upic}`
 			: user.upic
@@ -156,6 +167,7 @@ export function SearchUserHeader({ query }: SearchUserHeaderProps) {
 					]}
 				>
 					<Touchable
+						testID='search-user-result'
 						androidRipple={{}}
 						onPress={() => handleUserPress(user.mid)}
 						style={styles.singleCardButton}
@@ -275,6 +287,7 @@ export function SearchUserHeader({ query }: SearchUserHeaderProps) {
 							]}
 						>
 							<Touchable
+								testID='search-user-result'
 								androidRipple={{}}
 								onPress={() => handleUserPress(user.mid)}
 								style={styles.cardButton}

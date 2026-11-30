@@ -30,6 +30,7 @@ const SingleTrackEffectsModal = () => {
 		if (!trackId) {
 			setProfile(DEFAULT_PROFILE)
 			setIsLoading(false)
+
 			return () => {
 				active = false
 			}
@@ -39,7 +40,7 @@ const SingleTrackEffectsModal = () => {
 			.then((savedProfile) => {
 				if (active) setProfile(savedProfile)
 			})
-			.catch((error: unknown) => {
+			.catch((error) => {
 				toastAndLogError('读取单曲音效失败', error, 'Modal.SingleTrackEffects')
 			})
 			.finally(() => {
@@ -59,13 +60,14 @@ const SingleTrackEffectsModal = () => {
 			trackId,
 			nextProfile.volumeDb,
 			nextProfile.vocalStrength,
-		).catch((error: unknown) => {
+		).catch((error) => {
 			toastAndLogError('应用单曲音效失败', error, 'Modal.SingleTrackEffects')
 		})
 	}
 
 	const resetProfile = async () => {
 		if (!trackId) return
+
 		try {
 			await Orpheus.resetTrackAudioEffectProfile(trackId)
 			setProfile(DEFAULT_PROFILE)

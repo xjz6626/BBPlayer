@@ -1,5 +1,7 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-
+import {
+	useTracedInfiniteQuery,
+	useTracedQuery,
+} from '@/hooks/utils/useTracedQuery'
 import { queryClient } from '@/lib/config/queryClient'
 import { trackService } from '@/lib/services/trackService'
 import { returnOrThrowAsync } from '@/utils/neverthrow-utils'
@@ -27,6 +29,9 @@ export const trackKeys = {
 		] as const,
 	totalPlaybackDuration: (onlyCompleted: boolean) =>
 		[...trackKeys.history(), 'totalPlaybackDuration', onlyCompleted] as const,
+	// 放在 history 下面：每写入一条播放记录都会让它失效，页面开着也能跟着更新
+	lastPlayRecordOfVideo: (bvid: string) =>
+		[...trackKeys.history(), 'lastPlayRecordOfVideo', bvid] as const,
 }
 
 export function usePlayCountHistoryPaginated(
@@ -34,16 +39,17 @@ export function usePlayCountHistoryPaginated(
 	onlyCompleted: boolean,
 	initialLimit?: number,
 ) {
-	return useInfiniteQuery({
+	return useTracedInfiniteQuery({
+		span: { name: 'play_history.play_count_paginated' },
 		queryKey: trackKeys.historyContentPaginated(
 			limit,
 			onlyCompleted,
 			initialLimit,
 		),
 
-		queryFn: async ({ pageParam }) =>
+		queryFn: async ({ pageParam, span }) =>
 			returnOrThrowAsync(
-				trackService.getPlayCountHistoryPaginated({
+				trackService.withTrace(span).getPlayCountHistoryPaginated({
 					limit,
 					onlyCompleted,
 					initialLimit,
@@ -61,12 +67,34 @@ export function usePlayCountHistoryPaginated(
 	})
 }
 
+/** bvid 为空时不查询（例如本地播放列表还没加载出来） */
+export function useLastPlayRecordOfVideo(bvid: string | undefined) {
+	return useTracedQuery({
+		span: { name: 'play_history.last_record_of_video' },
+		queryKey: trackKeys.lastPlayRecordOfVideo(bvid ?? ''),
+		queryFn: async ({ span }) => {
+			const result = await trackService
+				.withTrace(span)
+				.getLastPlayRecordOfVideo(bvid ?? '')
+
+			if (result.isErr()) throw result.error
+
+			// 没有播放记录时返回 null，这是正常结果；returnOrThrowAsync 会把 null 当成错误抛出
+			return result.value
+		},
+		enabled: !!bvid,
+	})
+}
+
 export function useTotalPlaybackDuration(onlyCompleted = true) {
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'play_history.total_duration' },
 		queryKey: trackKeys.totalPlaybackDuration(onlyCompleted),
-		queryFn: () =>
+		queryFn: ({ span }) =>
 			returnOrThrowAsync(
-				trackService.getTotalPlaybackDuration({ onlyCompleted }),
+				trackService
+					.withTrace(span)
+					.getTotalPlaybackDuration({ onlyCompleted }),
 			),
 	})
 }

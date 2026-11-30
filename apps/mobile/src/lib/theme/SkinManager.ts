@@ -35,9 +35,11 @@ const getSkinsDir = () =>
 
 const ensureSkinsDir = () => {
 	const skinsDir = getSkinsDir()
+
 	if (!skinsDir.exists) {
 		skinsDir.create({ idempotent: true, intermediates: true })
 	}
+
 	return skinsDir
 }
 
@@ -53,21 +55,26 @@ const deriveSkinId = (item: GarbSkinSearchResult): string => {
 	) {
 		return `collection_${item.actId}_${item.lotteryId}`
 	}
+
 	if (item.kind === 'suit' && item.itemId !== null) {
 		return `suit_${item.itemId}`
 	}
+
 	if (item.kind === 'collection') {
 		throw new Error('收藏集搜索结果缺少 act_id 或 lottery_id')
 	}
+
 	if (item.kind === 'suit') {
 		throw new Error('主题装扮搜索结果缺少 item_id')
 	}
+
 	throw new Error('当前装扮类型暂不支持下载')
 }
 
 const deriveSkinIdFromSource = (source: InstalledSkin['source']): string => {
 	if (source.kind === 'collection')
 		return `collection_${source.actId}_${source.lotteryId}`
+
 	return `suit_${source.itemId}`
 }
 
@@ -83,9 +90,12 @@ const skinJsonFile = (skinId: string): FileSystem.File =>
 
 const readSkinJson = async (skinId: string): Promise<InstalledSkin | null> => {
 	const file = skinJsonFile(skinId)
+
 	if (!file.exists) return null
+
 	try {
 		const text = await file.text()
+
 		return JSON.parse(text) as InstalledSkin
 	} catch {
 		return null
@@ -97,7 +107,7 @@ const writeSkinJson = async (
 	dir: FileSystem.Directory,
 ): Promise<void> => {
 	const file = new FileSystem.File(dir, 'skin.json')
-	file.write(JSON.stringify(skin, null, 2))
+	await file.write(JSON.stringify(skin, null, 2))
 }
 
 // ============================================================
@@ -121,16 +131,17 @@ export const installSkin = (
 	return ResultAsync.fromPromise(
 		(async () => {
 			const skinId = deriveSkinId(item)
-			log.debug('[skin-mgr] install started', {
-				skinId,
-				kind: item.kind,
-				name: item.name,
+			log.debug('theme.install.started', {
+				'theme.skin_id': skinId,
+				'theme.kind': item.kind,
+				'theme.name': item.name,
 			})
 
 			const manifestResult = await fetchGarbSkinAssetDeclaration(
 				item,
 				options.signal,
 			)
+
 			if (manifestResult.isErr()) throw manifestResult.error
 			const manifest = manifestResult.value
 
@@ -138,6 +149,7 @@ export const installSkin = (
 				FileSystem.Paths.cache ?? FileSystem.Paths.document,
 				`skin-install-${Date.now().toString(36)}/`,
 			)
+
 			try {
 				tempDir.create({ idempotent: true, intermediates: true })
 
@@ -147,10 +159,12 @@ export const installSkin = (
 					onProgress: options.onProgress,
 					signal: options.signal,
 				})
+
 				if (downloadResult.isErr()) throw downloadResult.error
 
 				const skinsDir = ensureSkinsDir()
 				const finalDir = new FileSystem.Directory(skinsDir, `${skinId}/`)
+
 				const source =
 					item.kind === 'collection'
 						? ({
@@ -170,6 +184,7 @@ export const installSkin = (
 					skinId,
 					source,
 				})
+
 				if (transformResult.isErr()) throw transformResult.error
 				const installedSkin = transformResult.value
 
@@ -183,10 +198,11 @@ export const installSkin = (
 				await tempDir.move(finalDir)
 				useSkinStore.getState().addInstalledSkin(installedSkin)
 
-				log.debug('[skin-mgr] install completed', {
-					skinId,
-					finalDir: finalDir.uri,
+				log.debug('theme.install.completed', {
+					'theme.skin_id': skinId,
+					'theme.directory': finalDir.uri,
 				})
+
 				return installedSkin
 			} catch (error) {
 				if (tempDir.exists) {
@@ -196,14 +212,16 @@ export const installSkin = (
 						// ignore
 					}
 				}
+
 				throw error
 			}
 		})(),
 		(error) => {
-			log.error('[skin-mgr] install failed', {
-				name: item.name,
-				error: error instanceof Error ? error.message : String(error),
+			log.error('theme.install.failed', {
+				'theme.name': item.name,
+				'error.message': error instanceof Error ? error.message : String(error),
 			})
+
 			return error instanceof ServiceError
 				? error
 				: createSkinInstallFailed(
@@ -221,23 +239,26 @@ export const installSkin = (
 export const uninstallSkin = (
 	skinId: string,
 ): ResultAsync<void, ServiceError> => {
-	log.debug('[skin-mgr] uninstall started', { skinId })
+	log.debug('theme.uninstall.started', { 'theme.skin_id': skinId })
 	const store = useSkinStore.getState()
+
 	if (!store.installedSkins.some((e) => e.id === skinId)) {
-		log.debug('[skin-mgr] uninstall skipped: not installed', { skinId })
+		log.debug('theme.uninstall.skipped', { 'theme.skin_id': skinId })
+
 		return okAsync(undefined)
 	}
 
 	return ResultAsync.fromPromise(
 		(async () => {
 			const dir = new FileSystem.Directory(getSkinsDir(), `${skinId}/`)
+
 			if (dir.exists) {
 				dir.delete()
 			}
 
 			store.removeInstalledSkin(skinId)
 			storage.remove('boot_splash_preload')
-			log.debug('[skin-mgr] uninstall completed', { skinId })
+			log.debug('theme.uninstall.completed', { 'theme.skin_id': skinId })
 		})(),
 		(e) =>
 			createSkinUninstallFailed(e instanceof Error ? e.message : String(e), e),
@@ -284,5 +305,6 @@ export const getInstalledSkinMeta = (
 
 export const isSkinInstalled = (item: GarbSkinSearchResult): boolean => {
 	const skinId = deriveSkinId(item)
+
 	return useSkinStore.getState().installedSkins.some((e) => e.id === skinId)
 }

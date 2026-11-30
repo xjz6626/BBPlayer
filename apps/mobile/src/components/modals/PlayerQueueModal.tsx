@@ -1,3 +1,4 @@
+import { TvFocusScope } from '@bbplayer/native'
 import type { Track as OrpheusTrack } from '@bbplayer/orpheus'
 import { Orpheus } from '@bbplayer/orpheus'
 import { Icon } from '@expo/ui'
@@ -28,14 +29,13 @@ import IconButton from '@/components/common/IconButton'
 import { alert } from '@/components/modals/AlertModal'
 import useCurrentTrackIdHook from '@/hooks/player/useCurrentTrackId'
 import { useIsCurrentTrack } from '@/hooks/player/useIsCurrentTrack'
-import { useShuffleMode } from '@/hooks/queries/orpheus'
+import { usePlayerQueue, useShuffleMode } from '@/hooks/queries/orpheus'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStore'
-import { usePlayerQueueStore } from '@/hooks/stores/usePlayerQueueStore'
+import usePlayerStore from '@/hooks/stores/usePlayerStore'
 import { useDeferredSheetAction } from '@/hooks/ui/useDeferredSheetAction'
 import { useMenuActions } from '@/hooks/ui/useMenuActions'
 import { clearPlaybackQueue } from '@/lib/player/playbackSession'
-import { analyticsService } from '@/lib/services/analyticsService'
 import { toastAndLogError } from '@/utils/error-handling'
 import * as Haptics from '@/utils/haptics'
 
@@ -85,6 +85,7 @@ const TrackItem = memo(
 	}) => {
 		const colors = useTheme().colors
 		const isCurrentTrack = useIsCurrentTrack(track.id)
+
 		const dragPan = usePanGesture({
 			activateAfterLongPress: 300,
 			runOnJS: true,
@@ -92,6 +93,7 @@ const TrackItem = memo(
 			onUpdate: (event) => onDragUpdate(event.translationY),
 			onFinalize: onDragEnd,
 		})
+
 		return (
 			<GestureDetector gesture={dragPan}>
 				<View
@@ -103,10 +105,16 @@ const TrackItem = memo(
 						overflow: 'hidden',
 						height: ROW_HEIGHT,
 						opacity: isDragging ? 0.35 : 1,
+						flexDirection: 'row',
+						alignItems: 'center',
 					}}
 				>
 					<Touchable
 						style={{ flex: 1 }}
+						focusable
+						accessibilityRole='button'
+						accessibilityLabel={track.title}
+						testID={`player-queue-track-${index}`}
 						androidRipple={{}}
 						onPress={() => onSwitchTrack(index)}
 					>
@@ -142,15 +150,14 @@ const TrackItem = memo(
 									{track.artist ?? '未知作者'}
 								</Text>
 							</View>
-							<IconButton
-								icon='close-circle-outline'
-								size={24}
-								onPress={() => {
-									onRemoveTrack(index)
-								}}
-							/>
 						</View>
 					</Touchable>
+					<IconButton
+						testID={`player-queue-remove-track-${index}`}
+						icon='close-circle-outline'
+						size={24}
+						onPress={() => onRemoveTrack(index)}
+					/>
 				</View>
 			</GestureDetector>
 		)
@@ -159,11 +166,14 @@ const TrackItem = memo(
 
 TrackItem.displayName = 'TrackItem'
 
+const EMPTY_QUEUE: OrpheusTrack[] = []
+
 interface PlayerQueueModalProps extends TrueSheetProps {
 	sheetRef?: RefObject<TrueSheet | null>
 }
 
 function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
+	const pureWhiteBackground = useAppStore((s) => s.settings.pureWhiteBackground)
 	const [clearing, setClearing] = useState(false)
 	const { deferAction, runPendingAction } = useDeferredSheetAction()
 
@@ -193,6 +203,7 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 			])
 		})
 	}
+
 	const currentTrackId = useCurrentTrackIdHook()
 	const theme = useTheme()
 	const [didInitialScroll, setDidInitialScroll] = useState(false)
@@ -205,55 +216,61 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 	const dragOriginRef = useRef(0)
 	const dragTouchOffsetRef = useRef(ROW_HEIGHT / 2)
 	const scrollDirectionRef = useRef(0)
+
 	const dragRef = useRef<{ from: number; to: number; slot: number } | null>(
 		null,
 	)
+
 	const [drag, setDrag] = useState<{
 		from: number
 		to: number
 		slot: number
 	} | null>(null)
+
 	const ghostY = useSharedValue(0)
 	const lineY = useSharedValue(0)
+
 	const ghostStyle = useAnimatedStyle(() => ({
 		transform: [{ translateY: ghostY.value }],
 	}))
+
 	const lineStyle = useAnimatedStyle(() => ({
 		transform: [{ translateY: lineY.value }],
 	}))
+
 	const autoScrollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
 	const stopAutoScroll = useCallback(() => {
 		if (autoScrollRef.current !== null) clearInterval(autoScrollRef.current)
 		autoScrollRef.current = null
 		scrollDirectionRef.current = 0
 	}, [])
-	useEffect(() => stopAutoScroll, [stopAutoScroll])
-	const scrollableRef = useMemo(
-		() => ({
-			get current() {
-				return flatListRef.current?.getNativeScrollRef() ?? null
-			},
-		}),
-		[],
-	)
 
-	const queue = usePlayerQueueStore((state) => state.tracks)
+	useEffect(() => stopAutoScroll, [stopAutoScroll])
+
+	// 弹窗常驻挂载，只在展开期间启用查询；收起时队列变化只标记过期，不读原生队列
+	const [queueActive, setQueueActive] = useState(false)
+	const { data: queue = EMPTY_QUEUE } = usePlayerQueue(queueActive)
 	const hasBilibiliCookie = useAppStore((state) => state.hasBilibiliCookie())
 	const { data: personalInformation } = usePersonalInformation()
+
 	const { mutate: batchAddToDefaultFavorite, isPending: isFavoriting } =
 		useBatchAddToDefaultFavorite()
+
 	const queueBvids = useMemo(
 		() =>
 			Array.from(
 				new Set(
 					queue.flatMap((track) => {
 						const [source, bvid] = track.id.split('::')
+
 						return source === 'bilibili' && bvid ? [bvid] : []
 					}),
 				),
 			),
 		[queue],
 	)
+
 	const queueRef = useRef(queue)
 	useEffect(() => {
 		queueRef.current = queue
@@ -262,19 +279,21 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 
 	const currentIndex = useMemo(() => {
 		if (!currentTrackId) return -1
+
 		return queue.findIndex((t) => t.id === currentTrackId)
 	}, [currentTrackId, queue])
 
-	const switchTrackHandler = useCallback(
-		async (index: number) => {
-			if (index === -1) return
-			const target = queue[index]
-			if (!target) return
-			if (target.id === currentTrackId) return
-			await Orpheus.skipTo(index)
-		},
-		[queue, currentTrackId],
-	)
+	// LegendList 按 item 身份缓存行元素（见 Container 的 renderedItemInfo），
+	// 切歌不会重建行，所以回调不能闭包 currentTrackId / queue，必须每次读取最新值。
+	const switchTrackHandler = useCallback(async (index: number) => {
+		if (index === -1) return
+		const target = queueRef.current[index]
+
+		if (!target) return
+
+		if (target.id === usePlayerStore.getState().orpheusTrack?.id) return
+		await Orpheus.skipTo(index)
+	}, [])
 
 	const removeTrackHandler = useCallback(async (index: number) => {
 		await Orpheus.removeTrack(index)
@@ -283,10 +302,13 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 	const favoriteQueueHandler = useCallback(() => {
 		if (queueBvids.length === 0) {
 			toast.info('队列中没有可收藏的 Bilibili 视频')
+
 			return
 		}
+
 		if (!hasBilibiliCookie || !personalInformation?.mid) {
 			toast.info('请先登录 B 站账号')
+
 			return
 		}
 
@@ -304,10 +326,14 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 	const updateDropTarget = useCallback(
 		(translationY: number) => {
 			const active = dragRef.current
+
 			if (!active) return
+
 			const ghostTop =
 				dragOriginRef.current + translationY - dragStartTranslationRef.current
+
 			ghostY.set(ghostTop)
+
 			const slot = Math.max(
 				0,
 				Math.min(
@@ -318,8 +344,10 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 					),
 				),
 			)
+
 			lineY.set(slot * ROW_HEIGHT - scrollOffsetRef.current - 1)
 			const to = slot > active.from ? slot - 1 : slot
+
 			if (slot !== active.slot) {
 				dragRef.current = { ...active, to, slot }
 				setDrag(dragRef.current)
@@ -333,19 +361,23 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 			if (!dragRef.current) return
 			dragTranslationRef.current = translationY
 			updateDropTarget(translationY)
+
 			const localY =
 				dragOriginRef.current +
 				translationY -
 				dragStartTranslationRef.current +
 				dragTouchOffsetRef.current
+
 			const direction =
 				localY < EDGE_ZONE
 					? -1
 					: localY > listHeightRef.current - EDGE_ZONE
 						? 1
 						: 0
+
 			if (direction === scrollDirectionRef.current) return
 			stopAutoScroll()
+
 			if (direction !== 0) {
 				scrollDirectionRef.current = direction
 				autoScrollRef.current = setInterval(() => {
@@ -353,6 +385,7 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 						0,
 						contentHeightRef.current - listHeightRef.current,
 					)
+
 					const next = Math.max(
 						0,
 						Math.min(
@@ -360,6 +393,7 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 							scrollOffsetRef.current + direction * SCROLL_STEP,
 						),
 					)
+
 					if (next === scrollOffsetRef.current) return
 					void flatListRef.current?.scrollToOffset({
 						offset: next,
@@ -397,6 +431,7 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 		const active = dragRef.current
 		dragRef.current = null
 		setDrag(null)
+
 		if (active && active.from !== active.to) {
 			void Orpheus.moveTrack(active.from, active.to).catch((error: unknown) =>
 				toastAndLogError('调整播放队列失败', error, 'Player.Queue'),
@@ -407,10 +442,24 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 	const reverseRemainingQueueHandler = useCallback(async () => {
 		void Haptics.performHaptics(Haptics.AndroidHaptics.Confirm)
 		await Orpheus.reverseRemainingQueue()
-		void analyticsService.logPlayerQueueAction('reverse_remaining')
 	}, [])
 
-	const keyExtractor = useCallback((item: OrpheusTrack) => item.id, [])
+	// Tapping a single track queues another copy of it, and LegendList draws one row per key.
+	const rowKeys = useMemo(() => {
+		const copies = new Map<string, number>()
+
+		return queue.map(({ id }) => {
+			const copy = (copies.get(id) ?? 0) + 1
+			copies.set(id, copy)
+
+			return copy === 1 ? id : `${id}#${copy}`
+		})
+	}, [queue])
+
+	const keyExtractor = useCallback(
+		(item: OrpheusTrack, index: number) => rowKeys[index] ?? item.id,
+		[rowKeys],
+	)
 
 	const renderItem = useCallback(
 		({ item, index }: { item: OrpheusTrack; index: number }) => (
@@ -496,9 +545,13 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 			detents={[0.75, 1]}
 			cornerRadius={24}
 			backgroundColor={theme.colors.elevation.level1}
+			dimOpacity={pureWhiteBackground ? 0 : undefined}
 			style={{ flex: 1 }}
-			scrollableRef={scrollableRef}
+			scrollableRef={flatListRef}
 			onMount={scrollToCurrent}
+			onWillPresent={() => {
+				setQueueActive(true)
+			}}
 			onDidPresent={() => {
 				usePlayerQueueSheetStore.getState().setOpen(true)
 			}}
@@ -507,121 +560,127 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 				dragRef.current = null
 				setDrag(null)
 				usePlayerQueueSheetStore.getState().setOpen(false)
+				setQueueActive(false)
 				setDidInitialScroll(false)
 				runPendingAction()
 			}}
 			{...props}
 		>
-			<GestureHandlerRootView style={{ flex: 1 }}>
-				<View
-					style={{
-						flex: 1,
-					}}
-				>
+			<TvFocusScope style={{ flex: 1 }}>
+				<GestureHandlerRootView style={{ flex: 1 }}>
 					<View
 						style={{
-							flexDirection: 'row',
-							justifyContent: 'space-between',
-							alignItems: 'center',
-							paddingHorizontal: 16,
-							paddingTop: 16,
-							borderBottomWidth: 1,
-							borderBottomColor: theme.colors.elevation.level2,
+							flex: 1,
 						}}
 					>
-						<Text variant='titleMedium'>播放队列 ({queue.length})</Text>
-						<View style={{ flexDirection: 'row', alignItems: 'center' }}>
-							<MenuView {...menuActions}>
-								<IconButton
-									icon='dots-vertical'
-									disabled={clearing}
-									loading={clearing}
-									testID='player-queue-menu'
+						<View
+							style={{
+								flexDirection: 'row',
+								justifyContent: 'space-between',
+								alignItems: 'center',
+								paddingHorizontal: 16,
+								paddingTop: 16,
+								borderBottomWidth: 1,
+								borderBottomColor: theme.colors.elevation.level2,
+							}}
+						>
+							<Text variant='titleMedium'>播放队列 ({queue.length})</Text>
+							<View style={{ flexDirection: 'row', alignItems: 'center' }}>
+								<MenuView {...menuActions}>
+									<IconButton
+										icon='dots-vertical'
+										disabled={clearing}
+										loading={clearing}
+										testID='player-queue-menu'
+									/>
+								</MenuView>
+							</View>
+						</View>
+						<View
+							style={{ flex: 1, minHeight: 2, overflow: 'hidden' }}
+							onLayout={(event) => {
+								listHeightRef.current = event.nativeEvent.layout.height
+							}}
+						>
+							<LegendList
+								ref={flatListRef}
+								data={queue}
+								renderItem={renderItem}
+								keyExtractor={keyExtractor}
+								recycleItems
+								// 行元素只在 item/extraData 变化时重建，isDragging 这类行内 props 得靠它刷新
+								extraData={drag?.from ?? -1}
+								showsVerticalScrollIndicator={false}
+								nestedScrollEnabled
+								scrollEnabled={drag === null}
+								onScroll={(event) => {
+									scrollOffsetRef.current = event.nativeEvent.contentOffset.y
+
+									if (dragRef.current)
+										updateDropTarget(dragTranslationRef.current)
+								}}
+								onContentSizeChange={(_width, height) => {
+									contentHeightRef.current = height
+								}}
+							/>
+							{drag && (
+								<Animated.View
+									pointerEvents='none'
+									style={[
+										{
+											position: 'absolute',
+											left: 16,
+											right: 16,
+											top: 0,
+											height: 3,
+											borderRadius: 2,
+											backgroundColor: theme.colors.primary,
+											zIndex: 1,
+										},
+										lineStyle,
+									]}
 								/>
-							</MenuView>
+							)}
+							{drag && queue[drag.from] && (
+								<Animated.View
+									pointerEvents='none'
+									style={[
+										{
+											position: 'absolute',
+											left: 0,
+											right: 0,
+											top: 0,
+											height: ROW_HEIGHT,
+											justifyContent: 'center',
+											paddingHorizontal: 16,
+											backgroundColor: Color(theme.colors.elevation.level5)
+												.alpha(0.82)
+												.rgb()
+												.string(),
+											elevation: 8,
+											zIndex: 2,
+										},
+										ghostStyle,
+									]}
+								>
+									<Text
+										variant='bodyMedium'
+										numberOfLines={1}
+									>
+										{queue[drag.from].title}
+									</Text>
+									<Text
+										variant='bodySmall'
+										numberOfLines={1}
+									>
+										{queue[drag.from].artist ?? '未知作者'}
+									</Text>
+								</Animated.View>
+							)}
 						</View>
 					</View>
-					<View
-						style={{ flex: 1, minHeight: 2, overflow: 'hidden' }}
-						onLayout={(event) => {
-							listHeightRef.current = event.nativeEvent.layout.height
-						}}
-					>
-						<LegendList
-							ref={flatListRef}
-							data={queue}
-							renderItem={renderItem}
-							keyExtractor={keyExtractor}
-							recycleItems
-							showsVerticalScrollIndicator={false}
-							nestedScrollEnabled
-							scrollEnabled={drag === null}
-							onScroll={(event) => {
-								scrollOffsetRef.current = event.nativeEvent.contentOffset.y
-								if (dragRef.current)
-									updateDropTarget(dragTranslationRef.current)
-							}}
-							onContentSizeChange={(_width, height) => {
-								contentHeightRef.current = height
-							}}
-						/>
-						{drag && (
-							<Animated.View
-								pointerEvents='none'
-								style={[
-									{
-										position: 'absolute',
-										left: 16,
-										right: 16,
-										top: 0,
-										height: 3,
-										borderRadius: 2,
-										backgroundColor: theme.colors.primary,
-										zIndex: 1,
-									},
-									lineStyle,
-								]}
-							/>
-						)}
-						{drag && queue[drag.from] && (
-							<Animated.View
-								pointerEvents='none'
-								style={[
-									{
-										position: 'absolute',
-										left: 0,
-										right: 0,
-										top: 0,
-										height: ROW_HEIGHT,
-										justifyContent: 'center',
-										paddingHorizontal: 16,
-										backgroundColor: Color(theme.colors.elevation.level5)
-											.alpha(0.82)
-											.rgb()
-											.string(),
-										elevation: 8,
-										zIndex: 2,
-									},
-									ghostStyle,
-								]}
-							>
-								<Text
-									variant='bodyMedium'
-									numberOfLines={1}
-								>
-									{queue[drag.from].title}
-								</Text>
-								<Text
-									variant='bodySmall'
-									numberOfLines={1}
-								>
-									{queue[drag.from].artist ?? '未知作者'}
-								</Text>
-							</Animated.View>
-						)}
-					</View>
-				</View>
-			</GestureHandlerRootView>
+				</GestureHandlerRootView>
+			</TvFocusScope>
 		</TrueSheet>
 	)
 }

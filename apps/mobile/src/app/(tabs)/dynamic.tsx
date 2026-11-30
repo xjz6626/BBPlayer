@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
 import IconButton from '@/components/common/IconButton'
+import NativeTabPage from '@/components/NativeTabPage'
 import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
 import ThemedRefreshControl, {
 	ThemedRefreshIndicator,
@@ -23,10 +24,8 @@ import {
 import { usePersonalInformation } from '@/hooks/queries/bilibili/user'
 import useAppStore from '@/hooks/stores/useAppStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
-import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
 
-export default function DynamicFeedPage() {
-	useNowPlayingBar()
+function DynamicFeedPage() {
 	const router = useRouter()
 	const insets = useSafeAreaInsets()
 	const { colors } = useTheme()
@@ -35,6 +34,7 @@ export default function DynamicFeedPage() {
 	const [selectedMid, setSelectedMid] = useState<number>()
 	const [refreshing, setRefreshing] = useState(false)
 	const { data: personalInformation } = usePersonalInformation()
+
 	const {
 		data: followingData,
 		fetchNextPage: fetchNextFollowingPage,
@@ -42,6 +42,7 @@ export default function DynamicFeedPage() {
 		isFetchingNextPage: isFetchingNextFollowingPage,
 		refetch: refetchFollowings,
 	} = useBilibiliFollowings(personalInformation?.mid)
+
 	const {
 		data: dynamicData,
 		isPending,
@@ -52,6 +53,7 @@ export default function DynamicFeedPage() {
 		hasNextPage,
 		isFetchingNextPage,
 	} = useBilibiliDynamicFeed(selectedMid)
+
 	const { playTrack } = useRemotePlaylist()
 	const trackMenuItems = usePlaylistMenu(playTrack)
 
@@ -63,11 +65,13 @@ export default function DynamicFeedPage() {
 
 	const followingUsers = useMemo(() => {
 		const users = followingData?.pages.flatMap((page) => page.list ?? []) ?? []
+
 		return Array.from(new Map(users.map((user) => [user.mid, user])).values())
 	}, [followingData])
 
 	const dynamicItems = useMemo(() => {
 		const items = dynamicData?.pages.flatMap((page) => page.items) ?? []
+
 		return Array.from(
 			new Map(
 				items.filter((item) => item.visible).map((item) => [item.id_str, item]),
@@ -77,6 +81,7 @@ export default function DynamicFeedPage() {
 
 	const refresh = async () => {
 		setRefreshing(true)
+
 		try {
 			await Promise.all([refetch(), refetchFollowings()])
 		} finally {
@@ -242,3 +247,11 @@ const styles = StyleSheet.create({
 		padding: 48,
 	},
 })
+
+export default function DynamicTab() {
+	return (
+		<NativeTabPage name='(tabs)/dynamic'>
+			<DynamicFeedPage />
+		</NativeTabPage>
+	)
+}

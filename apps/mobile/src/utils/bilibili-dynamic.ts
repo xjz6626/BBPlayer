@@ -14,7 +14,9 @@ export interface BilibiliDynamicArchiveSource {
 
 const normalizeUrl = (url: string) => {
 	if (url.startsWith('//')) return `https:${url}`
+
 	if (url.startsWith('http:')) return url.replace('http:', 'https:')
+
 	return url
 }
 
@@ -22,9 +24,11 @@ export const getBilibiliDynamicArchiveSource = (
 	item: BilibiliDynamicItem,
 ): BilibiliDynamicArchiveSource | null => {
 	const archive = item.modules.module_dynamic.major?.archive
+
 	if (archive) {
 		return { archive, author: item.modules.module_author }
 	}
+
 	return item.orig ? getBilibiliDynamicArchiveSource(item.orig) : null
 }
 
@@ -32,6 +36,7 @@ export const mapBilibiliDynamicItemToTrack = (
 	item: BilibiliDynamicItem,
 ): BilibiliTrack | null => {
 	const source = getBilibiliDynamicArchiveSource(item)
+
 	if (!source) return null
 
 	const { archive, author } = source

@@ -26,6 +26,8 @@ expo-env.d.ts
 .metro-health-check*
 
 # debug
+.e2e/
+.argent/recordings/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
@@ -36,6 +38,7 @@ yarn-error.*
 
 # local env files
 .env*.local
+.secrets/
 
 # typescript
 *.tsbuildinfo
@@ -68,3 +71,6 @@ external-playlist-experiment/
 .tmp
 bilibili_skin_exp
 codedb.snapshot
+
+# 截图源文件（不提交）
+assets/screenshots/

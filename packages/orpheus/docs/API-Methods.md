@@ -83,7 +83,10 @@
   移除指定索引的歌曲。
 
 - **`getQueue(): Promise<Track[]>`**
-  获取完整播放队列。
+  获取完整播放队列。队列很长时开销较大，只需要队列长度时请用 `getQueueSize()`。
+
+- **`getQueueSize(): Promise<number>`**
+  获取播放队列长度。
 
 - **`getCurrentIndex(): Promise<number>`**
   获取当前播放索引。
@@ -142,6 +145,9 @@ Orpheus 使用 Media3 DownloadManager。
 - **`showDesktopLyrics() / hideDesktopLyrics()`**
   显示/隐藏桌面歌词。
 
+- **`setDesktopLyricsSuppressed(suppressed: boolean): Promise<void>`**
+  临时隐藏 Android 桌面歌词，传入 `false` 恢复。保留用户开关设置和歌词更新。
+
 - **`checkOverlayPermission() / requestOverlayPermission()`**
   权限检查与请求。
 
@@ -155,3 +161,8 @@ Orpheus 使用 Media3 DownloadManager。
 
 - **`updateSpectrumData(destination: Float32Array): void`**
   同步更新提供的 `Float32Array` 为最新的频谱频率数据。建议在 JS 端创建一次并在动画循环中重复使用。
+
+- **`getAudioDebugInfo(): Promise<AudioDebugSection[]>`**
+  返回音频播放的调试信息（播放状态、格式、解码器、AudioTrack、网络、输出设备等），每项都是可直接展示的字符串。仅 Android 实现，iOS 返回空数组。
+
+- 频谱说明（Android）：开启频谱（`isSpectrumVisualizerEnabled`）后，播放线程会一直把 PCM 混成单声道存进环形缓冲（包括后台，不额外唤醒），这样频谱一出现就有和声音对齐的数据；FFT 只在调用 `updateSpectrumData` 时计算。

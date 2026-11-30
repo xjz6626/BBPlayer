@@ -1,5 +1,7 @@
+import { TvFocusScope } from '@bbplayer/native'
 import { TrueSheet } from '@lodev09/react-native-true-sheet'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ScrollViewInstance } from 'react-native'
 import { ScrollView, View } from 'react-native'
 import { ActivityIndicator, List, Text, useTheme } from 'react-native-paper'
 
@@ -19,11 +21,18 @@ export function PlayerChaptersSheet() {
 	const isOpen = usePlayerChaptersSheetStore((state) => state.isOpen)
 	const currentIndex = useCurrentChapterIndex(data.chapters, isOpen)
 	const { colors } = useTheme()
-	const list = useRef<ScrollView>(null)
+	const list = useRef<ScrollViewInstance>(null)
 	const didScroll = useRef(false)
 	const rowLayouts = useRef(new Map<string, { y: number; height: number }>())
 	const viewportHeight = useRef(0)
 	const [seeking, setSeeking] = useState(false)
+
+	useEffect(() => {
+		const store = usePlayerChaptersSheetStore.getState()
+		store.markMounted()
+
+		return store.unmount
+	}, [])
 
 	useEffect(() => {
 		didScroll.current = false
@@ -34,6 +43,7 @@ export function PlayerChaptersSheet() {
 			return
 		const chapter = data.chapters[currentIndex]
 		const layout = chapter && rowLayouts.current.get(chapter.id)
+
 		if (!layout || !viewportHeight.current) return
 		didScroll.current = true
 		list.current.scrollTo({
@@ -51,8 +61,10 @@ export function PlayerChaptersSheet() {
 	const selectChapter = async (chapter: Chapter) => {
 		if (!data.trackId || seeking) return
 		setSeeking(true)
+
 		try {
 			const target = await seekWithinTrack(data.trackId, chapter.startSeconds)
+
 			if (target !== null) void usePlayerChaptersSheetStore.getState().close()
 			setSeeking(false)
 		} catch (error) {
@@ -77,115 +89,119 @@ export function PlayerChaptersSheet() {
 				usePlayerChaptersSheetStore.getState().setOpen(false)
 			}}
 			onDidDismiss={() => {
-				usePlayerChaptersSheetStore.getState().setOpen(false)
+				usePlayerChaptersSheetStore.getState().unmount()
 			}}
 		>
-			<View style={{ flex: 1 }}>
-				<Text
-					variant='titleMedium'
-					style={{ padding: 20 }}
-				>
-					章节
-				</Text>
-				<View style={{ flex: 1, minHeight: 2 }}>
-					{data.chapters.length > 0 ? (
-						<ScrollView
-							key={data.trackId}
-							ref={list}
-							onLayout={(event) => {
-								viewportHeight.current = event.nativeEvent.layout.height
-								scrollToCurrent()
-							}}
-							onContentSizeChange={scrollToCurrent}
-							nestedScrollEnabled
-							onScrollBeginDrag={() => {
-								didScroll.current = true
-							}}
-						>
-							{data.chapters.map((item, chapterIndex) => (
-								<List.Item
-									key={item.id}
-									onLayout={(event) => {
-										rowLayouts.current.set(item.id, event.nativeEvent.layout)
-										scrollToCurrent()
-									}}
-									title={item.title}
-									titleNumberOfLines={3}
-									description={
-										chapterIndex === currentIndex ? '正在播放' : undefined
-									}
-									left={() => (
-										<Text
-											style={{
-												paddingLeft: 16,
-												alignSelf: 'center',
-												fontVariant: ['tabular-nums'],
+			<TvFocusScope style={{ flex: 1 }}>
+				<View style={{ flex: 1 }}>
+					<Text
+						variant='titleMedium'
+						style={{ padding: 20 }}
+					>
+						章节
+					</Text>
+					<View style={{ flex: 1, minHeight: 2 }}>
+						{data.chapters.length > 0 ? (
+							<ScrollView
+								key={data.trackId}
+								ref={list}
+								onLayout={(event) => {
+									viewportHeight.current = event.nativeEvent.layout.height
+									scrollToCurrent()
+								}}
+								onContentSizeChange={scrollToCurrent}
+								nestedScrollEnabled
+								onScrollBeginDrag={() => {
+									didScroll.current = true
+								}}
+							>
+								{data.chapters.map((item, chapterIndex) => (
+									<List.Item
+										testID='player-chapter-item'
+										key={item.id}
+										onLayout={(event) => {
+											rowLayouts.current.set(item.id, event.nativeEvent.layout)
+											scrollToCurrent()
+										}}
+										title={item.title}
+										titleNumberOfLines={3}
+										description={
+											chapterIndex === currentIndex ? '正在播放' : undefined
+										}
+										left={() => (
+											<Text
+												style={{
+													paddingLeft: 16,
+													alignSelf: 'center',
+													fontVariant: ['tabular-nums'],
+												}}
+											>
+												{formatDurationToHHMMSS(item.startSeconds)}
+											</Text>
+										)}
+										right={
+											chapterIndex === currentIndex
+												? (props) => (
+														<List.Icon
+															{...props}
+															icon='equalizer'
+															color={colors.primary}
+														/>
+													)
+												: undefined
+										}
+										style={{
+											backgroundColor:
+												chapterIndex === currentIndex
+													? colors.secondaryContainer
+													: undefined,
+										}}
+										titleStyle={{
+											color:
+												chapterIndex === currentIndex
+													? colors.onSecondaryContainer
+													: colors.onSurface,
+										}}
+										accessibilityState={{
+											selected: chapterIndex === currentIndex,
+											disabled: seeking,
+										}}
+										disabled={seeking}
+										onPress={() => {
+											void selectChapter(item)
+										}}
+									/>
+								))}
+							</ScrollView>
+						) : (
+							<View style={{ padding: 24, gap: 16, alignItems: 'center' }}>
+								{data.isLoading ? (
+									<>
+										<ActivityIndicator />
+										<Text>正在加载章节…</Text>
+									</>
+								) : data.isError ? (
+									<>
+										<Text>章节加载失败，播放不受影响</Text>
+										<Button
+											testID='player-chapters-retry'
+											onPress={() => {
+												void data.retry()
 											}}
 										>
-											{formatDurationToHHMMSS(item.startSeconds)}
-										</Text>
-									)}
-									right={
-										chapterIndex === currentIndex
-											? (props) => (
-													<List.Icon
-														{...props}
-														icon='equalizer'
-														color={colors.primary}
-													/>
-												)
-											: undefined
-									}
-									style={{
-										backgroundColor:
-											chapterIndex === currentIndex
-												? colors.secondaryContainer
-												: undefined,
-									}}
-									titleStyle={{
-										color:
-											chapterIndex === currentIndex
-												? colors.onSecondaryContainer
-												: colors.onSurface,
-									}}
-									accessibilityState={{
-										selected: chapterIndex === currentIndex,
-										disabled: seeking,
-									}}
-									disabled={seeking}
-									onPress={() => {
-										void selectChapter(item)
-									}}
-								/>
-							))}
-						</ScrollView>
-					) : (
-						<View style={{ padding: 24, gap: 16, alignItems: 'center' }}>
-							{data.isLoading ? (
-								<>
-									<ActivityIndicator />
-									<Text>正在加载章节…</Text>
-								</>
-							) : data.isError ? (
-								<>
-									<Text>章节加载失败，播放不受影响</Text>
-									<Button
-										onPress={() => {
-											void data.retry()
-										}}
-									>
-										重试
-									</Button>
-								</>
-							) : (
-								<Text>
-									{data.isLocal ? '此音频暂无章节' : '此视频暂无章节'}
-								</Text>
-							)}
-						</View>
-					)}
+											重试
+										</Button>
+									</>
+								) : (
+									<Text>
+										{data.isLocal ? '此音频暂无章节' : '此视频暂无章节'}
+									</Text>
+								)}
+							</View>
+						)}
+					</View>
 				</View>
-			</View>
+			</TvFocusScope>
 		</TrueSheet>
 	)
 }

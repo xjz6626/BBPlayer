@@ -7,6 +7,7 @@ import {
 	useState,
 } from 'react'
 
+import useAppStore from '@/hooks/stores/useAppStore'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import { loadActiveSkin, invalidateSkinCache } from '@/lib/theme/runtime'
 import type { AppSkin } from '@/lib/theme/types'
@@ -14,6 +15,10 @@ import type { AppSkin } from '@/lib/theme/types'
 const ActiveSkinContext = createContext<AppSkin | null>(null)
 
 export function useLoadActiveSkin(): AppSkin | null {
+	const pureWhiteBackground = useAppStore(
+		(state) => state.settings.pureWhiteBackground,
+	)
+
 	const activeSkinId = useSkinStore((state) => state.activeSkinId)
 	const installedSkins = useSkinStore((state) => state.installedSkins)
 
@@ -22,12 +27,15 @@ export function useLoadActiveSkin(): AppSkin | null {
 	useEffect(() => {
 		if (!activeSkinId) {
 			setAppSkin(null)
+
 			return
 		}
 
 		const meta = installedSkins.find((skin) => skin.id === activeSkinId)
+
 		if (!meta) {
 			setAppSkin(null)
+
 			return
 		}
 
@@ -47,7 +55,7 @@ export function useLoadActiveSkin(): AppSkin | null {
 		}
 	}, [activeSkinId, installedSkins])
 
-	return appSkin
+	return pureWhiteBackground ? null : appSkin
 }
 
 export function ActiveSkinProvider({

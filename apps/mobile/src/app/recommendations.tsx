@@ -21,6 +21,7 @@ export default function RecommendationsPage() {
 	const router = useRouter()
 	const { colors } = useTheme()
 	const [refreshing, setRefreshing] = useState(false)
+
 	const {
 		data,
 		isPending,
@@ -30,7 +31,9 @@ export default function RecommendationsPage() {
 		hasNextPage,
 		isFetchingNextPage,
 	} = useBilibiliMusicRecommendations()
+
 	const { selected, selectMode, toggle, enterSelectMode } = useTrackSelection()
+
 	const selection = useMemo(
 		() => ({
 			active: selectMode,
@@ -40,19 +43,23 @@ export default function RecommendationsPage() {
 		}),
 		[enterSelectMode, selectMode, selected, toggle],
 	)
+
 	const { playTrack } = useRemotePlaylist()
 	const trackMenuItems = usePlaylistMenu(playTrack)
 
 	const tracks = useMemo(() => {
 		const recommendations = data?.pages.flat() ?? []
+
 		const unique = new Map(
 			recommendations.map((item) => [item.detail.bvid, item.detail]),
 		)
+
 		return Array.from(unique.values()).map(mapBilibiliVideoDetailsToTrack)
 	}, [data])
 
 	const refresh = async () => {
 		setRefreshing(true)
+
 		try {
 			await refetch()
 		} finally {
@@ -61,6 +68,7 @@ export default function RecommendationsPage() {
 	}
 
 	if (isPending) return <PlaylistPageSkeleton />
+
 	if (isError) return <PlaylistError text='个性化推荐加载失败' />
 
 	return (

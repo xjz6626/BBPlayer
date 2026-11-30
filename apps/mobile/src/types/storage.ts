@@ -35,6 +35,7 @@ export interface AppStorageSchema {
 	webdav_backup_url: string
 	webdav_backup_username: string
 	webdav_backup_directory: string
+	podcast_subtitles_hint_shown: boolean
 }
 
 export type StorageKey = keyof AppStorageSchema
@@ -44,8 +45,11 @@ type KeysForType<Schema, T> = {
 }[keyof Schema]
 
 type BooleanKeys<Schema> = KeysForType<Schema, boolean>
+
 type StringKeys<Schema> = KeysForType<Schema, string>
+
 type NumberKeys<Schema> = KeysForType<Schema, number>
+
 type BufferKeys<Schema> = KeysForType<Schema, ArrayBuffer | ArrayBufferLike>
 
 /**

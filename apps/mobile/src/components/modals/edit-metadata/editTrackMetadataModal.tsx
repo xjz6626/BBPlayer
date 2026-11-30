@@ -1,4 +1,3 @@
-import * as DocumentPicker from 'expo-document-picker'
 import * as FileSystem from 'expo-file-system'
 import { useCallback, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -9,6 +8,7 @@ import IconButton from '@/components/common/IconButton'
 import { useEditTrackMetadata } from '@/hooks/mutations/db/track'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import type { Track } from '@/types/core/media'
+import { pickImage } from '@/utils/pickImage'
 import toast from '@/utils/toast'
 
 const sanitizeFileName = (name: string) =>
@@ -24,10 +24,13 @@ export default function EditTrackMetadataModal({ track }: { track: Track }) {
 
 	const handleConfirm = () => {
 		const normalizedTitle = title.trim()
+
 		if (!normalizedTitle) {
 			toast.error('标题不能为空')
+
 			return
 		}
+
 		const normalizedCoverUrl = coverUrl?.trim() ? coverUrl.trim() : null
 		editTrackMetadata({
 			trackId: track.id,
@@ -39,20 +42,18 @@ export default function EditTrackMetadataModal({ track }: { track: Track }) {
 	}
 
 	const handleImagePicker = useCallback(async () => {
-		const result = await DocumentPicker.getDocumentAsync({
-			type: 'image/*',
-			copyToCacheDirectory: true,
-			multiple: false,
-		})
-		if (result.canceled || result.assets.length === 0) return
+		const imageUri = await pickImage()
 
-		const asset = result.assets[0]
-		const assetFile = new FileSystem.File(asset.uri)
+		if (!imageUri) return
+
+		const assetFile = new FileSystem.File(imageUri)
+
 		const coverDir = new FileSystem.Directory(
 			FileSystem.Paths.document,
 			'covers',
 			'tracks',
 		)
+
 		if (!coverDir.exists) {
 			coverDir.create({ intermediates: true })
 		}
@@ -60,10 +61,13 @@ export default function EditTrackMetadataModal({ track }: { track: Track }) {
 		const fileName = sanitizeFileName(
 			`${track.uniqueKey}-${Date.now()}-${assetFile.name}`,
 		)
+
 		const coverFile = new FileSystem.File(coverDir, fileName)
+
 		if (coverFile.exists) {
 			coverFile.delete()
 		}
+
 		await assetFile.copy(coverFile)
 		setCoverUrl(coverFile.uri)
 	}, [track.uniqueKey])
@@ -106,7 +110,12 @@ export default function EditTrackMetadataModal({ track }: { track: Track }) {
 			</Dialog.Content>
 			<Dialog.Actions>
 				<Button onPress={handleDismiss}>取消</Button>
-				<Button onPress={handleConfirm}>确定</Button>
+				<Button
+					testID='edit-track-confirm'
+					onPress={handleConfirm}
+				>
+					确定
+				</Button>
 			</Dialog.Actions>
 		</>
 	)

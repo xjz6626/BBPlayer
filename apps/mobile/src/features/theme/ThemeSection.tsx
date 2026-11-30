@@ -1,4 +1,7 @@
-import { BootSplashVideoView } from '@bbplayer/native'
+import {
+	BootSplashVideoView,
+	isBootSplashVideoSupported,
+} from '@bbplayer/native'
 import { SegmentedControl } from '@expo/ui/community/segmented-control'
 import { Slider } from '@expo/ui/community/slider'
 import * as Expo from 'expo'
@@ -66,7 +69,11 @@ const deleteSkin = (skin: InstalledSkinMeta) => {
  * 主题板块。皮肤资源包的加载与解析开销较大，因此延后到页面转场动画
  * 结束后再挂载，转场期间仅显示一个加载占位。
  */
-export default function ThemeSection() {
+export default function ThemeSection({
+	disabled = false,
+}: {
+	disabled?: boolean
+}) {
 	const isReady = useScreenTransitionReady()
 
 	if (!isReady) {
@@ -77,10 +84,10 @@ export default function ThemeSection() {
 		)
 	}
 
-	return <ThemeSectionContent />
+	return <ThemeSectionContent disabled={disabled} />
 }
 
-function ThemeSectionContent() {
+function ThemeSectionContent({ disabled }: { disabled: boolean }) {
 	const router = useRouter()
 	const colors = useTheme().colors
 	const activeSkin = useActiveSkin()
@@ -89,31 +96,41 @@ function ThemeSectionContent() {
 	const activePlayIconIndex = useSkinStore((state) => state.activePlayIconIndex)
 	const activeThumbUpIndex = useSkinStore((state) => state.activeThumbUpIndex)
 	const activeLoadingIndex = useSkinStore((state) => state.activeLoadingIndex)
+
 	const activeAvatarFrameIndex = useSkinStore(
 		(state) => state.activeAvatarFrameIndex,
 	)
+
 	const installedSkins = useSkinStore(
 		(state) => state.installedSkins ?? EMPTY_INSTALLED_SKINS,
 	)
+
 	const playFullSkinBootSplashAnimation = useSkinStore(
 		(state) => state.playFullSkinBootSplashAnimation,
 	)
+
 	const selectedSkinBootSplashAssetId = useSkinStore(
 		(state) => state.selectedSkinBootSplashAssetId,
 	)
+
 	const selectedSkinBootSplashMode = useSkinStore(
 		(state) => state.selectedSkinBootSplashMode,
 	)
+
 	const skinSliderThumbSize = useSkinStore(
 		(state) => state.skinSliderThumbSize ?? 20,
 	)
+
 	const skinSliderThumbOffsetX = useSkinStore(
 		(state) => state.skinSliderThumbOffsetX ?? 0,
 	)
+
 	const skinSliderThumbOffsetY = useSkinStore(
 		(state) => state.skinSliderThumbOffsetY ?? 0,
 	)
+
 	const setSkinSettings = useSkinStore((state) => state.setSkinSettings)
+
 	const [previewAsset, setPreviewAsset] = useState<SkinBootSplashAsset | null>(
 		null,
 	)
@@ -122,8 +139,11 @@ function ThemeSectionContent() {
 		activeSkin?.bootSplash.items?.find(
 			(item) => item.id === selectedSkinBootSplashAssetId,
 		) ?? activeSkin?.bootSplash.items?.[0]
+
 	const selectedMode =
-		selectedBootSplashAsset?.video && selectedSkinBootSplashMode === 'video'
+		isBootSplashVideoSupported &&
+		selectedBootSplashAsset?.video &&
+		selectedSkinBootSplashMode === 'video'
 			? '动图'
 			: '静态海报'
 
@@ -140,9 +160,12 @@ function ThemeSectionContent() {
 		const resolvedAsset = activeSkin?.bootSplash.items?.find(
 			(i) => i.id === item.id,
 		)
+
 		const cardPath = resolvedAsset?.card ?? ''
+
 		const videoPath =
 			item.video && mode === 'video' ? (resolvedAsset?.video ?? '') : ''
+
 		storage.set('boot_splash_preload', `${videoPath}|${cardPath}`)
 	}
 
@@ -154,16 +177,22 @@ function ThemeSectionContent() {
 		<>
 			<View style={styles.settingRow}>
 				<View style={styles.settingTextContainer}>
-					<Text>动态主题</Text>
+					<Text
+						style={disabled ? { color: colors.onSurfaceDisabled } : undefined}
+					>
+						动态主题
+					</Text>
 					<Text
 						variant='bodySmall'
 						style={{ color: colors.onSurfaceVariant }}
 					>
-						{activeSkin
-							? activeSkin.name
-							: installedSkins.length > 0
-								? '开启后使用已选择的皮肤资源包'
-								: '下载皮肤资源包后可启用'}
+						{disabled
+							? '纯白背景开启时不可用'
+							: activeSkin
+								? activeSkin.name
+								: installedSkins.length > 0
+									? '开启后使用已选择的皮肤资源包'
+									: '下载皮肤资源包后可启用'}
 					</Text>
 				</View>
 				<UniversalSwitch
@@ -178,26 +207,28 @@ function ThemeSectionContent() {
 							activeThumbUpIndex: 0,
 						})
 					}
-					disabled={installedSkins.length === 0}
+					disabled={disabled || installedSkins.length === 0}
 				/>
 			</View>
 
 			<View style={styles.section}>
 				<Button
 					mode='outlined'
+					disabled={disabled}
 					onPress={() => router.navigate('/settings/appearance/theme-search')}
 				>
 					添加主题
 				</Button>
 			</View>
 
-			{installedSkins.length > 0 ? (
+			{!disabled && installedSkins.length > 0 ? (
 				<View style={styles.section}>
 					<Text variant='titleMedium'>已安装主题</Text>
 					<View style={styles.skinList}>
 						{installedSkins.map((skin) => {
 							const coverUri = localAssetUri(skin.rootUri, skin.coverPath)
 							const selected = skin.id === activeSkinId
+
 							return (
 								<Pressable
 									key={skin.id}
@@ -271,7 +302,7 @@ function ThemeSectionContent() {
 				</View>
 			) : null}
 
-			{activeSkinId && activeSkin ? (
+			{!disabled && activeSkinId && activeSkin ? (
 				<View style={styles.section}>
 					{activeInstalledSkin ? (
 						<InstalledAssetSections
@@ -344,6 +375,7 @@ function ThemeSectionContent() {
 						{activeSkin.bootSplash.items
 							? activeSkin.bootSplash.items?.map((item) => {
 									const selected = item.id === selectedBootSplashAsset?.id
+
 									return (
 										<Pressable
 											key={item.id}
@@ -365,7 +397,7 @@ function ThemeSectionContent() {
 													cachePolicy='memory-disk'
 												/>
 											) : null}
-											{item.video ? (
+											{item.video && isBootSplashVideoSupported ? (
 												<View
 													style={[
 														styles.videoBadge,
@@ -493,7 +525,7 @@ function ThemeSectionContent() {
 			) : null}
 
 			<Portal>
-				{previewAsset ? (
+				{!disabled && previewAsset ? (
 					<BootSplashAssetPreview
 						asset={previewAsset}
 						onDismiss={() => setPreviewAsset(null)}
@@ -568,6 +600,7 @@ function AssetFeaturePanel({ features }: { features: SkinAssetFeatures }) {
 			<View style={styles.featureGrid}>
 				{SKIN_FEATURE_LABELS.map(([key, label]) => {
 					const available = features[key]
+
 					return (
 						<View
 							key={key}
@@ -609,7 +642,9 @@ function AssetFeaturePanel({ features }: { features: SkinAssetFeatures }) {
 
 function localAssetUri(rootUri: string, path: string | null | undefined) {
 	if (!path) return null
+
 	if (/^(file|https?):\/\//.test(path)) return path
+
 	return `${rootUri.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
 }
 
@@ -668,6 +703,7 @@ function InstalledAssetSections({
 				if (!cancelled) setAssets(null)
 			},
 		)
+
 		return () => {
 			cancelled = true
 		}
@@ -768,6 +804,7 @@ function AssetStrip({
 	title: string
 }) {
 	const colors = useTheme().colors
+
 	if (items.length === 0) return null
 
 	return (
@@ -904,14 +941,18 @@ function BootSplashAssetPreview({
 	onSelect: (asset: SkinBootSplashAsset, mode: 'poster' | 'video') => void
 }) {
 	const colors = useTheme().colors
+
 	const [selectedMode, setSelectedMode] = useState<{
 		assetId: string
 		mode: 'poster' | 'video'
 	} | null>(null)
+
+	const hasVideo = isBootSplashVideoSupported && Boolean(asset.video)
+
 	const mode =
 		selectedMode?.assetId === asset.id
 			? selectedMode.mode
-			: asset.video
+			: hasVideo
 				? 'video'
 				: 'poster'
 
@@ -924,7 +965,7 @@ function BootSplashAssetPreview({
 				<>
 					<Dialog.Title>{asset.name}</Dialog.Title>
 					<Dialog.Content>
-						{asset.video ? (
+						{hasVideo ? (
 							<View style={styles.segmentedControlContainer}>
 								<SegmentedControl
 									selectedIndex={mode === 'poster' ? 0 : 1}
@@ -1171,7 +1212,7 @@ const styles = StyleSheet.create({
 		justifyContent: 'center',
 	},
 	previewSlider: {
-		width: '100%',
+		width: '100%' as const,
 		height: 32,
 	},
 })

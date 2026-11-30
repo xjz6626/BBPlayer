@@ -1,4 +1,7 @@
-import { BootSplashVideoView } from '@bbplayer/native'
+import {
+	BootSplashVideoView,
+	isBootSplashVideoSupported,
+} from '@bbplayer/native'
 import { Image } from 'expo-image'
 import { memo, useCallback, useEffect, useState } from 'react'
 import { StyleSheet, useColorScheme, useWindowDimensions } from 'react-native'
@@ -12,12 +15,15 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import useAppStore from '@/hooks/stores/useAppStore'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
+import { markPerfSplashHidden } from '@/lib/performance'
 import { storage } from '@/utils/mmkv'
 
 const bootSplashManifest =
 	require('../../assets/bootsplash/manifest.json') as Manifest
+
 const bootSplashColors = require('../../boot-splash-colors.json') as {
 	light: string
 	dark: string
@@ -41,13 +47,21 @@ function AnimatedBootSplashContent({
 	const isDarkMode = useColorScheme() === 'dark'
 	const insets = useSafeAreaInsets()
 	const activeSkin = useActiveSkin()
+
+	const pureWhiteBackground = useAppStore(
+		(state) => state.settings.pureWhiteBackground,
+	)
+
 	const selectedAssetId = useSkinStore(
 		(state) => state.selectedSkinBootSplashAssetId,
 	)
+
 	const selectedMode = useSkinStore((state) => state.selectedSkinBootSplashMode)
+
 	const playFullAnimation = useSkinStore(
 		(state) => state.playFullSkinBootSplashAnimation,
 	)
+
 	const bootSplashAsset =
 		activeSkin?.bootSplash.items?.find((item) => item.id === selectedAssetId) ??
 		activeSkin?.bootSplash.items?.[0] ??
@@ -58,19 +72,27 @@ function AnimatedBootSplashContent({
 	const preloadRaw = storage.getString('boot_splash_preload')
 	let preloadedVideo: string | null = null
 	let preloadedCard: string | null = null
+
 	if (preloadRaw) {
 		const pipeIdx = preloadRaw.indexOf('|')
 		preloadedVideo = preloadRaw.slice(0, pipeIdx) || null
 		preloadedCard = preloadRaw.slice(pipeIdx + 1) || null
 	}
 
+	// A video choice can arrive through a backup from Android; the poster stands in for it.
 	const bootSplashVideo =
-		preloadedVideo && selectedMode === 'video'
-			? preloadedVideo
-			: selectedMode === 'video'
-				? (bootSplashAsset?.video ?? null)
-				: null
-	const bootSplashAssetCard = preloadedCard || bootSplashAsset?.card || null
+		pureWhiteBackground || !isBootSplashVideoSupported
+			? null
+			: preloadedVideo && selectedMode === 'video'
+				? preloadedVideo
+				: selectedMode === 'video'
+					? (bootSplashAsset?.video ?? null)
+					: null
+
+	const bootSplashAssetCard = pureWhiteBackground
+		? null
+		: preloadedCard || bootSplashAsset?.card || null
+
 	const [introFinished, setIntroFinished] = useState(false)
 	const [videoEnded, setVideoEnded] = useState(false)
 	const [videoPlaybackRequested, setVideoPlaybackRequested] = useState(false)
@@ -87,6 +109,7 @@ function AnimatedBootSplashContent({
 	useEffect(() => {
 		if (!introFinished || !bootSplashVideo) return
 		const timer = setTimeout(() => setVideoEnded(true), 3000)
+
 		return () => clearTimeout(timer)
 	}, [introFinished, bootSplashVideo])
 
@@ -119,6 +142,7 @@ function AnimatedBootSplashContent({
 					easing: Easing.out(Easing.quad),
 				}),
 			)
+
 			if (bootSplashVideo) {
 				scheduleOnRN(setVideoPlaybackRequested, true)
 			}
@@ -127,6 +151,7 @@ function AnimatedBootSplashContent({
 
 	useEffect(() => {
 		if (!ready || !introFinished) return
+
 		if (playFullAnimation && bootSplashVideo && !videoEnded) return
 
 		containerOpacity.set(
@@ -167,6 +192,7 @@ function AnimatedBootSplashContent({
 				container.style,
 				styles.container,
 				isDarkMode && styles.containerDark,
+				pureWhiteBackground && { backgroundColor: '#FFFFFF' },
 				containerStyle,
 			]}
 		>
@@ -209,7 +235,11 @@ const AnimatedBootSplash = memo(function AnimatedBootSplash({
 	ready,
 }: AnimatedBootSplashProps) {
 	const [visible, setVisible] = useState(true)
-	const handleHidden = useCallback(() => setVisible(false), [])
+
+	const handleHidden = useCallback(() => {
+		setVisible(false)
+		markPerfSplashHidden()
+	}, [])
 
 	return visible ? (
 		<AnimatedBootSplashContent

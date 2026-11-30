@@ -1,6 +1,7 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 
 import { favoriteListQueryKeys } from '@/hooks/queries/bilibili/favorite'
+import { useTracedMutation } from '@/hooks/utils/useTracedQuery'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import { BilibiliApiError } from '@/lib/errors/thirdparty/bilibili'
 import { syncLocalToBilibiliService } from '@/lib/services/syncLocalToBilibiliService'
@@ -17,14 +18,18 @@ const logger = log.extend('Mutation.Bilibili.Favorite')
 export const useDealFavoriteForOneVideo = () => {
 	const queryClient = useQueryClient()
 
-	return useMutation({
-		mutationFn: async (params: {
-			bvid: string
-			addToFavoriteIds: string[]
-			delInFavoriteIds: string[]
-		}) =>
+	return useTracedMutation({
+		span: { name: 'bilibili.favorite.toggle_video' },
+		mutationFn: async (
+			params: {
+				bvid: string
+				addToFavoriteIds: string[]
+				delInFavoriteIds: string[]
+			},
+			{ span },
+		) =>
 			await returnOrThrowAsync(
-				bilibiliApi.dealFavoriteForOneVideo({
+				bilibiliApi.withTrace(span).dealFavoriteForOneVideo({
 					bvid: params.bvid,
 					addToFavoriteIds: params.addToFavoriteIds,
 					delInFavoriteIds: params.delInFavoriteIds,
@@ -52,6 +57,7 @@ export const useDealFavoriteForOneVideo = () => {
 		},
 		onError: (error) => {
 			let errorMessage = '删除失败，请稍后重试'
+
 			if (error instanceof BilibiliApiError) {
 				if (error.type === 'CsrfError') {
 					errorMessage = '删除失败：csrf token 过期，请检查 cookie 后重试'
@@ -64,7 +70,7 @@ export const useDealFavoriteForOneVideo = () => {
 				description: errorMessage,
 				duration: Number.POSITIVE_INFINITY,
 			})
-			logger.error('删除收藏夹内容失败:', error)
+			logger.error('bilibili.favorite.delete_failed', {}, error)
 		},
 	})
 }
@@ -75,7 +81,8 @@ export const useDealFavoriteForOneVideo = () => {
 export const useToggleDefaultFavorite = () => {
 	const queryClient = useQueryClient()
 
-	return useMutation({
+	return useTracedMutation({
+		span: { name: 'bilibili.favorite.toggle_default' },
 		mutationFn: ({
 			bvid,
 			folderId,
@@ -118,7 +125,8 @@ export const useToggleDefaultFavorite = () => {
 export const useAddToDefaultFavorite = () => {
 	const queryClient = useQueryClient()
 
-	return useMutation({
+	return useTracedMutation({
+		span: { name: 'bilibili.favorite.add_default' },
 		mutationFn: async ({
 			bvid,
 			userMid,
@@ -129,10 +137,13 @@ export const useAddToDefaultFavorite = () => {
 			const folders = await returnOrThrowAsync(
 				bilibiliApi.getTargetVideoFavoriteStatus({ userMid, bvid }),
 			)
+
 			const defaultFolder =
 				folders.find((folder) => ((folder.attr ?? 0) >> 1) % 2 === 0) ??
 				folders[0]
+
 			if (!defaultFolder) throw new Error('还没有可用的收藏夹')
+
 			if (defaultFolder.fav_state === 1) {
 				return { alreadyFavorite: true, folderTitle: defaultFolder.title }
 			}
@@ -144,6 +155,7 @@ export const useAddToDefaultFavorite = () => {
 					delInFavoriteIds: [],
 				}),
 			)
+
 			return { alreadyFavorite: false, folderTitle: defaultFolder.title }
 		},
 		onSuccess: ({ alreadyFavorite, folderTitle }) => {
@@ -171,7 +183,8 @@ export const useAddToDefaultFavorite = () => {
 export const useBatchAddToDefaultFavorite = () => {
 	const queryClient = useQueryClient()
 
-	return useMutation({
+	return useTracedMutation({
+		span: { name: 'bilibili.favorite.batch_default' },
 		mutationFn: async ({
 			bvids,
 			userMid,
@@ -180,12 +193,15 @@ export const useBatchAddToDefaultFavorite = () => {
 			userMid: number
 		}) => {
 			const uniqueBvids = Array.from(new Set(bvids))
+
 			const folders = await returnOrThrowAsync(
 				bilibiliApi.getFavoritePlaylists({ userMid }),
 			)
+
 			const defaultFolder =
 				folders.find((folder) => ((folder.attr ?? 0) >> 1) % 2 === 0) ??
 				folders[0]
+
 			if (!defaultFolder) throw new Error('还没有可用的收藏夹')
 
 			const favoriteContents = await returnOrThrowAsync(
@@ -193,6 +209,7 @@ export const useBatchAddToDefaultFavorite = () => {
 					favoriteId: defaultFolder.id,
 				}),
 			)
+
 			const existingBvids = new Set(favoriteContents.map((item) => item.bvid))
 			const bvidsToAdd = uniqueBvids.filter((bvid) => !existingBvids.has(bvid))
 
@@ -200,9 +217,11 @@ export const useBatchAddToDefaultFavorite = () => {
 				defaultFolder.id,
 				bvidsToAdd,
 			)
+
 			if (batchResult.isErr()) throw batchResult.error
 
 			const failedCount = batchResult.value
+
 			return {
 				folderTitle: defaultFolder.title,
 				totalCount: uniqueBvids.length,
@@ -249,10 +268,11 @@ export const useBatchAddToDefaultFavorite = () => {
 export const useBatchDeleteFavoriteListContents = () => {
 	const queryClient = useQueryClient()
 
-	return useMutation({
-		mutationFn: (params: { bvids: string[]; favoriteId: number }) =>
+	return useTracedMutation({
+		span: { name: 'bilibili.favorite.batch_delete_items' },
+		mutationFn: (params: { bvids: string[]; favoriteId: number }, { span }) =>
 			returnOrThrowAsync(
-				bilibiliApi.batchDeleteFavoriteListContents({
+				bilibiliApi.withTrace(span).batchDeleteFavoriteListContents({
 					favoriteId: params.favoriteId,
 					bvids: params.bvids,
 				}),
@@ -267,6 +287,7 @@ export const useBatchDeleteFavoriteListContents = () => {
 		},
 		onError: (error) => {
 			let errorMessage = '删除失败，请稍后重试'
+
 			if (error instanceof BilibiliApiError) {
 				if (error.type === 'CsrfError') {
 					errorMessage = '删除失败：csrf token 过期，请检查 cookie 后重试'

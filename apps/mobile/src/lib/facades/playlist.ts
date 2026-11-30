@@ -19,6 +19,7 @@ import {
 	trackService as trackServiceInstance,
 	type TrackService,
 } from '@/lib/services/trackService'
+import type { TraceParent } from '@/lib/tracing'
 import { playlistSyncWorker } from '@/lib/workers/PlaylistSyncWorker'
 import type { BilibiliTrack } from '@/types/core/media'
 import type { CreateArtistPayload } from '@/types/services/artist'
@@ -37,10 +38,12 @@ const queueTrackToBilibiliPayload = (
 	track: OrpheusTrack,
 ): CreateTrackPayload | null => {
 	const [source, keyBvid, keyCid] = track.id.split('::')
+
 	if (source !== 'bilibili') return null
 
 	let urlBvid: string | null = null
 	let urlCid: string | null = null
+
 	try {
 		const url = new URL(track.url)
 		urlBvid = url.searchParams.get('bvid')
@@ -50,16 +53,20 @@ const queueTrackToBilibiliPayload = (
 	}
 
 	const bvid = keyBvid || urlBvid
+
 	if (!bvid) return null
 
 	const isMultiPage = keyCid !== undefined
 	const rawCid = keyCid ?? urlCid
 	const parsedCid = rawCid ? Number(rawCid) : undefined
+
 	const cid =
 		parsedCid !== undefined && Number.isFinite(parsedCid) && parsedCid > 0
 			? parsedCid
 			: undefined
+
 	if (isMultiPage && cid === undefined) return null
+
 	const duration = Number.isFinite(track.duration)
 		? Math.max(0, Math.round(track.duration ?? 0))
 		: 0
@@ -89,27 +96,50 @@ export class PlaylistFacade {
 	) {}
 
 	/**
+	 * 返回一个把数据库 span 挂到指定 parent 下的新实例。
+	 * @param parent - 当前业务流程的 span，为空时不产生 span。
+	 * @returns 一个新的实例。
+	 */
+	withTrace(parent: TraceParent) {
+		return new PlaylistFacade(
+			this.trackService.withTrace(parent),
+			this.playlistService.withTrace(parent),
+			this.artistService.withTrace(parent),
+			this.db,
+			this.bbplayerApi,
+		)
+	}
+
+	/**
 	 * 复制一份 playlist，新复制的 playlist 类型为 local，且 author&remoteSyncId 为 null
 	 * @param playlistId remote playlist 的 ID
 	 * @param name 新的 local playlist 的名称
 	 * @returns 如果成功，则为 local playlist 的 ID
 	 */
 	public async duplicatePlaylist(playlistId: number, name: string) {
-		logger.info('开始复制播放列表', { playlistId, name })
+		logger.info('playlist.copy.started', {
+			'playlist.id': playlistId,
+			'playlist.name': name,
+		})
+
 		return ResultAsync.fromPromise(
 			this.db.transaction(async (tx) => {
 				const playlistSvc = this.playlistService.withDB(tx)
 
 				const playlist = await playlistSvc.getPlaylistById(playlistId)
+
 				if (playlist.isErr()) {
 					throw playlist.error
 				}
+
 				const playlistMetadata = playlist.value
 
 				if (!playlistMetadata)
 					throw createValidationError(`未找到播放列表：${playlistId}`)
 
-				logger.debug('step1: 获取播放列表', playlistMetadata.id)
+				logger.debug('playlist.copy.source_loaded', {
+					'playlist.id': playlistMetadata.id,
+				})
 
 				const localPlaylistResult = await playlistSvc.createPlaylist({
 					title: name,
@@ -119,42 +149,50 @@ export class PlaylistFacade {
 					type: 'local',
 					remoteSyncId: null,
 				})
+
 				if (localPlaylistResult.isErr()) {
 					throw localPlaylistResult.error
 				}
+
 				const localPlaylist = localPlaylistResult.value
-				logger.debug('step2: 创建本地播放列表', localPlaylist)
-				logger.info('创建本地播放列表成功', {
-					localPlaylistId: localPlaylist.id,
+				logger.debug('playlist.copy.target_created', {
+					'playlist.id': localPlaylist.id,
+				})
+				logger.info('playlist.create.completed', {
+					'playlist.local_playlist_id': localPlaylist.id,
 				})
 
 				const tracksMetadata = await playlistSvc.getPlaylistTracks(playlistId)
+
 				if (tracksMetadata.isErr()) {
 					throw tracksMetadata.error
 				}
+
 				const finalIds = tracksMetadata.value
 					.filter((t) => {
 						if (t.source === 'bilibili' && !t.bilibiliMetadata.videoIsValid)
 							return false
+
 						return true
 					})
 					.map((t) => t.id)
-				logger.debug(
-					'step3: 获取播放列表中的所有歌曲并清洗完成（对于 bilibili 音频，去除掉失效视频）',
-				)
+
+				logger.debug('playlist.copy.tracks_resolved')
 
 				const replaceResult = await playlistSvc.replacePlaylistAllTracks(
 					localPlaylist.id,
 					finalIds,
 				)
+
 				if (replaceResult.isErr()) {
 					throw replaceResult.error
 				}
-				logger.debug('step4: 替换本地播放列表中的所有歌曲')
-				logger.info('复制播放列表成功', {
-					sourcePlaylistId: playlistId,
-					targetPlaylistId: localPlaylist.id,
-					trackCount: finalIds.length,
+
+				logger.debug('playlist.copy.tracks_replaced')
+				logger.info('playlist.copy.completed', {
+					'playlist.source_playlist_id': playlistId,
+					'playlist.target_playlist_id': localPlaylist.id,
+					'playlist.track_count': finalIds.length,
 				})
 
 				return localPlaylist.id
@@ -170,12 +208,17 @@ export class PlaylistFacade {
 	 * 创建动态合并歌单，读取时从源歌单实时展开并自动去重。
 	 */
 	public async mergePlaylists(sourcePlaylistIds: number[], title: string) {
-		logger.info('开始创建动态合并播放列表', { sourcePlaylistIds, title })
+		logger.info('playlist.merge.started', {
+			'playlist.source_playlist_ids': sourcePlaylistIds,
+			'playlist.title': title,
+		})
+
 		return ResultAsync.fromPromise(
 			this.db.transaction(async (tx) => {
 				const playlistSvc = this.playlistService.withDB(tx)
 
 				const uniqueSourceIds = Array.from(new Set(sourcePlaylistIds))
+
 				if (uniqueSourceIds.length < 2) {
 					throw createValidationError(
 						'动态合并歌单需要选择至少两个不同的源歌单',
@@ -184,10 +227,13 @@ export class PlaylistFacade {
 
 				for (const playlistId of uniqueSourceIds) {
 					const playlist = await playlistSvc.getPlaylistById(playlistId)
+
 					if (playlist.isErr()) throw playlist.error
+
 					if (!playlist.value) {
 						throw createValidationError(`未找到播放列表：${playlistId}`)
 					}
+
 					if (playlist.value.type === 'dynamic') {
 						throw createValidationError('动态合并歌单不能作为源歌单')
 					}
@@ -200,6 +246,7 @@ export class PlaylistFacade {
 					authorId: null,
 					remoteSyncId: null,
 				})
+
 				if (newPlaylistRes.isErr()) throw newPlaylistRes.error
 				const newPlaylist = newPlaylistRes.value
 
@@ -211,9 +258,9 @@ export class PlaylistFacade {
 					})),
 				)
 
-				logger.info('创建动态合并播放列表成功', {
-					sourcePlaylistIds: uniqueSourceIds,
-					newPlaylistId: newPlaylist.id,
+				logger.info('playlist.merge.completed', {
+					'playlist.source_playlist_ids': uniqueSourceIds,
+					'playlist.new_playlist_id': newPlaylist.id,
 				})
 
 				return newPlaylist.id
@@ -244,17 +291,19 @@ export class PlaylistFacade {
 			artistPayload,
 		} = params
 
-		logger.info('开始更新 Track 在本地播放列表', {
-			toAdd: toAddPlaylistIds.length,
-			toRemove: toRemovePlaylistIds.length,
-			source: trackPayload.source,
-			title: trackPayload.title,
+		logger.info('playlist.track_update.started', {
+			'playlist.to_add': toAddPlaylistIds.length,
+			'playlist.to_remove': toRemovePlaylistIds.length,
+			'playlist.source': trackPayload.source,
+			'playlist.title': trackPayload.title,
 		})
+
 		return ResultAsync.fromPromise(
 			this.db.transaction(async (tx) => {
 				const playlistSvc = this.playlistService.withDB(tx)
 				const trackSvc = this.trackService.withDB(tx)
 				const artistSvc = this.artistService.withDB(tx)
+
 				const targetPlaylists = new Map<
 					number,
 					typeof schema.playlists.$inferSelect
@@ -262,16 +311,20 @@ export class PlaylistFacade {
 
 				// step0: 权限校验（所有目标歌单中，共享歌单仅 owner/editor 可写）
 				const allTargetIds = [...toAddPlaylistIds, ...toRemovePlaylistIds]
+
 				for (const pid of allTargetIds) {
 					// oxlint-disable-next-line no-await-in-loop
 					const res = await playlistSvc.getPlaylistById(pid)
+
 					if (res.isErr()) throw res.error
 					const pl = res.value
+
 					if (!pl)
 						throw createFacadeError(
 							'PlaylistPermissionDenied',
 							`未找到播放列表：${pid}`,
 						)
+
 					if (
 						pl.shareId &&
 						pl.shareRole !== 'owner' &&
@@ -289,21 +342,29 @@ export class PlaylistFacade {
 				// step1: 解析/创建 Artist（如需要）
 				let finalArtistId: number | undefined =
 					trackPayload.artistId ?? undefined
+
 				if (finalArtistId === undefined && artistPayload) {
 					const artistIdRes = await artistSvc.findOrCreateArtist(artistPayload)
+
 					if (artistIdRes.isErr()) throw artistIdRes.error
 					finalArtistId = artistIdRes.value.id
 				}
-				logger.debug('step1: 解析/创建 Artist 完成', finalArtistId ?? '(无)')
+
+				logger.debug('playlist.track_update.artist_resolved', {
+					'artist.id': finalArtistId,
+				})
 
 				// step2: 解析/创建 Track
 				const trackRes = await trackSvc.findOrCreateTrack({
 					...trackPayload,
 					artistId: finalArtistId ?? undefined,
 				})
+
 				if (trackRes.isErr()) throw trackRes.error
 				const trackId = trackRes.value.id
-				logger.debug('step2: 解析/创建 Track 完成', trackId)
+				logger.debug('playlist.track_update.track_resolved', {
+					'track.id': trackId,
+				})
 
 				// step3: 执行增删
 				for (const pid of toAddPlaylistIds) {
@@ -311,9 +372,11 @@ export class PlaylistFacade {
 					const r = await playlistSvc.addManyTracksToLocalPlaylist(pid, [
 						trackId,
 					])
+
 					if (r.isErr()) throw r.error
 
 					const target = targetPlaylists.get(pid)
+
 					if (
 						target?.shareId &&
 						(target.shareRole === 'owner' || target.shareRole === 'editor')
@@ -323,14 +386,17 @@ export class PlaylistFacade {
 						})
 					}
 				}
+
 				for (const pid of toRemovePlaylistIds) {
 					// oxlint-disable-next-line no-await-in-loop
 					const r = await playlistSvc.batchRemoveTracksFromLocalPlaylist(pid, [
 						trackId,
 					])
+
 					if (r.isErr()) throw r.error
 
 					const target = targetPlaylists.get(pid)
+
 					if (
 						target?.shareId &&
 						(target.shareRole === 'owner' || target.shareRole === 'editor') &&
@@ -341,17 +407,19 @@ export class PlaylistFacade {
 						})
 					}
 				}
-				logger.debug('step3: 更新本地播放列表完成', {
-					added: toAddPlaylistIds,
-					removed: toRemovePlaylistIds,
+
+				logger.debug('playlist.track_update.links_updated', {
+					'playlist.added': toAddPlaylistIds,
+					'playlist.removed': toRemovePlaylistIds,
 				})
 
-				logger.debug('更新 Track 在本地播放列表成功')
-				logger.info('更新 Track 在本地播放列表成功', {
-					trackId,
-					added: toAddPlaylistIds.length,
-					removed: toRemovePlaylistIds.length,
+				logger.debug('playlist.track_update.finished')
+				logger.info('playlist.track_update.completed', {
+					'track.id': trackId,
+					'playlist.added': toAddPlaylistIds.length,
+					'playlist.removed': toRemovePlaylistIds.length,
 				})
+
 				return trackId
 			}),
 			(e) =>
@@ -362,6 +430,7 @@ export class PlaylistFacade {
 				),
 		).map((res) => {
 			playlistSyncWorker.triggerSync()
+
 			return res
 		})
 	}
@@ -376,10 +445,11 @@ export class PlaylistFacade {
 		playlistId: number,
 		payloads: { track: CreateTrackPayload; artist: CreateArtistPayload }[],
 	) {
-		logger.info('开始批量添加 tracks 到本地播放列表', {
-			playlistId,
-			count: payloads.length,
+		logger.info('playlist.batch_add.started', {
+			'playlist.id': playlistId,
+			'playlist.count': payloads.length,
 		})
+
 		for (const payload of payloads) {
 			if (payload.artist.source === 'local') {
 				return errAsync(
@@ -389,6 +459,7 @@ export class PlaylistFacade {
 				)
 			}
 		}
+
 		return ResultAsync.fromPromise(
 			this.db.transaction(async (tx) => {
 				const playlistSvc = this.playlistService.withDB(tx)
@@ -397,14 +468,17 @@ export class PlaylistFacade {
 
 				// step0: 权限校验（共享歌单仅 owner/editor 可写）
 				const playlistRes = await playlistSvc.getPlaylistById(playlistId)
+
 				if (playlistRes.isErr()) throw playlistRes.error
 				const playlist = playlistRes.value
+
 				if (!playlist)
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
 						`未找到播放列表：${playlistId}`,
 					)
 				const { shareId, shareRole } = playlist
+
 				if (shareId && shareRole !== 'owner' && shareRole !== 'editor') {
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
@@ -415,9 +489,10 @@ export class PlaylistFacade {
 				const artistResult = await artistSvc.findOrCreateManyRemoteArtists(
 					payloads.map((p) => p.artist),
 				)
+
 				if (artistResult.isErr()) throw artistResult.error
 				const artistMap = artistResult.value
-				logger.debug('step1: 批量创建 artist 完成')
+				logger.debug('playlist.batch_add.artists_created')
 
 				const trackResult = await trackSvc.findOrCreateManyTracks(
 					payloads.map((p) => ({
@@ -426,26 +501,29 @@ export class PlaylistFacade {
 					})),
 					'bilibili',
 				)
+
 				if (trackResult.isErr()) throw trackResult.error
 				const trackIds = Array.from(trackResult.value.values())
-				logger.debug('step2: 批量创建 track 完成')
+				logger.debug('playlist.batch_add.tracks_created')
 
 				const addResult = await playlistSvc.addManyTracksToLocalPlaylist(
 					playlistId,
 					trackIds,
 				)
+
 				if (addResult.isErr()) throw addResult.error
-				logger.debug('step3: 批量将 track 添加到本地播放列表完成')
+				logger.debug('playlist.batch_add.links_created')
 
 				// 若为共享歌单（owner/editor），在同一事务内入队
 				if (shareId && (shareRole === 'owner' || shareRole === 'editor')) {
 					await this.enqueueSync(tx, playlistId, 'add_tracks', { trackIds })
 				}
 
-				logger.info('批量添加 tracks 到本地播放列表成功', {
-					playlistId,
-					added: trackIds.length,
+				logger.info('playlist.batch_add.completed', {
+					'playlist.id': playlistId,
+					'playlist.added': trackIds.length,
 				})
+
 				return trackIds
 			}),
 			(e) =>
@@ -456,6 +534,7 @@ export class PlaylistFacade {
 				),
 		).map((res) => {
 			playlistSyncWorker.triggerSync()
+
 			return res
 		})
 	}
@@ -469,7 +548,9 @@ export class PlaylistFacade {
 		tracks: BilibiliTrack[]
 	}) {
 		const title = params.title.trim()
+
 		if (!title) return errAsync(createValidationError('播放列表名称不能为空'))
+
 		if (params.tracks.length === 0) {
 			return errAsync(createValidationError('没有可以导入的歌曲'))
 		}
@@ -481,6 +562,7 @@ export class PlaylistFacade {
 				const artistSvc = this.artistService.withDB(tx)
 
 				const uniqueArtists = new Map<string, CreateArtistPayload>()
+
 				for (const track of params.tracks) {
 					if (!track.artist?.remoteId) continue
 					uniqueArtists.set(track.artist.remoteId, {
@@ -495,6 +577,7 @@ export class PlaylistFacade {
 				const artistsResult = await artistSvc.findOrCreateManyRemoteArtists(
 					Array.from(uniqueArtists.values()),
 				)
+
 				if (artistsResult.isErr()) throw artistsResult.error
 
 				const trackPayloads: CreateTrackPayload[] = params.tracks.map(
@@ -520,13 +603,16 @@ export class PlaylistFacade {
 					trackPayloads,
 					'bilibili',
 				)
+
 				if (tracksResult.isErr()) throw tracksResult.error
 
 				const trackIds = params.tracks.map((track) => {
 					const trackId = tracksResult.value.get(track.uniqueKey)
+
 					if (!trackId) {
 						throw createValidationError(`歌曲入库失败：${track.title}`)
 					}
+
 					return trackId
 				})
 
@@ -538,12 +624,14 @@ export class PlaylistFacade {
 					authorId: null,
 					remoteSyncId: null,
 				})
+
 				if (playlistResult.isErr()) throw playlistResult.error
 
 				const addResult = await playlistSvc.addManyTracksToLocalPlaylist(
 					playlistResult.value.id,
 					trackIds,
 				)
+
 				if (addResult.isErr()) throw addResult.error
 
 				return {
@@ -564,10 +652,11 @@ export class PlaylistFacade {
 	 * @param queueTracks 原生播放队列中的 tracks
 	 */
 	public async saveQueueAsPlaylist(name: string, queueTracks: OrpheusTrack[]) {
-		logger.info('开始将队列保存为播放列表', {
-			name,
-			trackCount: queueTracks.length,
+		logger.info('playlist.queue_save.started', {
+			'app.name': name,
+			'app.track_count': queueTracks.length,
 		})
+
 		return ResultAsync.fromPromise(
 			this.db.transaction(async (tx) => {
 				const playlistSvc = this.playlistService.withDB(tx)
@@ -580,6 +669,7 @@ export class PlaylistFacade {
 					authorId: null,
 					remoteSyncId: null,
 				})
+
 				if (playlistRes.isErr()) throw playlistRes.error
 				const playlist = playlistRes.value
 
@@ -587,26 +677,31 @@ export class PlaylistFacade {
 				const distinctTracks = Array.from(
 					new Map(queueTracks.map((track) => [track.id, track])).values(),
 				)
+
 				const distinctKeys = distinctTracks.map((track) => track.id)
 
 				const findRes = await trackSvc.findTrackIdsByUniqueKeys(distinctKeys)
+
 				if (findRes.isErr()) throw findRes.error
 				const foundMap = findRes.value
 
 				const trackIds: number[] = []
 				const skippedKeys: string[] = []
 				let recoveredCount = 0
+
 				for (const queueTrack of distinctTracks) {
 					const existingId = foundMap.get(queueTrack.id)
+
 					if (existingId !== undefined) {
 						trackIds.push(existingId)
 						continue
 					}
 
 					const payload = queueTrackToBilibiliPayload(queueTrack)
+
 					if (!payload) {
-						logger.warning('无法从播放队列恢复未入库歌曲', {
-							uniqueKey: queueTrack.id,
+						logger.warning('playlist.queue_save.track_missing', {
+							'track.id': queueTrack.id,
 						})
 						skippedKeys.push(queueTrack.id)
 						continue
@@ -614,13 +709,16 @@ export class PlaylistFacade {
 
 					// oxlint-disable-next-line no-await-in-loop
 					const repairResult = await trackSvc.findOrCreateTrack(payload)
+
 					if (
 						repairResult.isErr() ||
 						repairResult.value.uniqueKey !== queueTrack.id
 					) {
-						logger.warning('恢复播放队列中的未入库歌曲失败', {
-							uniqueKey: queueTrack.id,
-							error: repairResult.isErr() ? repairResult.error : undefined,
+						logger.warning('playlist.queue_save.track_recovery_failed', {
+							'track.id': queueTrack.id,
+							'error.message': repairResult.isErr()
+								? repairResult.error.message
+								: undefined,
 						})
 						skippedKeys.push(queueTrack.id)
 						continue
@@ -640,6 +738,7 @@ export class PlaylistFacade {
 						playlist.id,
 						trackIds,
 					)
+
 					if (addRes.isErr()) throw addRes.error
 				}
 
@@ -672,14 +771,17 @@ export class PlaylistFacade {
 
 				// 权限校验（共享歌单仅 owner/editor 可写）
 				const playlistRes = await playlistSvc.getPlaylistById(playlistId)
+
 				if (playlistRes.isErr()) throw playlistRes.error
 				const playlist = playlistRes.value
+
 				if (!playlist)
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
 						`未找到播放列表：${playlistId}`,
 					)
 				const { shareId, shareRole } = playlist
+
 				if (shareId && shareRole !== 'owner' && shareRole !== 'editor') {
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
@@ -691,6 +793,7 @@ export class PlaylistFacade {
 					playlistId,
 					trackIds,
 				)
+
 				if (result.isErr()) throw result.error
 
 				// 若为共享歌单（owner/editor），在同一事务内入队
@@ -710,6 +813,7 @@ export class PlaylistFacade {
 				),
 		).map((res) => {
 			playlistSyncWorker.triggerSync()
+
 			return res
 		})
 	}
@@ -728,14 +832,17 @@ export class PlaylistFacade {
 
 				// 权限校验（共享歌单仅 owner/editor 可写）
 				const playlistRes = await playlistSvc.getPlaylistById(playlistId)
+
 				if (playlistRes.isErr()) throw playlistRes.error
 				const playlist = playlistRes.value
+
 				if (!playlist)
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
 						`未找到播放列表：${playlistId}`,
 					)
 				const { shareId, shareRole } = playlist
+
 				if (shareId && shareRole !== 'owner' && shareRole !== 'editor') {
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
@@ -747,6 +854,7 @@ export class PlaylistFacade {
 					playlistId,
 					payload,
 				)
+
 				if (result.isErr()) throw result.error
 
 				// 若为共享歌单（owner/editor），在同一事务内入队
@@ -768,6 +876,7 @@ export class PlaylistFacade {
 				),
 		).map((res) => {
 			playlistSyncWorker.triggerSync()
+
 			return res
 		})
 	}
@@ -786,14 +895,17 @@ export class PlaylistFacade {
 
 				// 权限校验（共享歌单仅 owner/editor 可写）
 				const playlistRes = await playlistSvc.getPlaylistById(playlistId)
+
 				if (playlistRes.isErr()) throw playlistRes.error
 				const playlist = playlistRes.value
+
 				if (!playlist)
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
 						`未找到播放列表：${playlistId}`,
 					)
 				const { shareId, shareRole } = playlist
+
 				if (shareId && shareRole !== 'owner' && shareRole !== 'editor') {
 					throw createFacadeError(
 						'PlaylistPermissionDenied',
@@ -802,14 +914,17 @@ export class PlaylistFacade {
 				}
 
 				const nextTitle = payload.title ?? playlist.title
+
 				const nextDescription =
 					payload.description ?? playlist.description ?? null
+
 				const nextCoverUrl = payload.coverUrl ?? playlist.coverUrl ?? null
 
 				const result = await playlistSvc.updatePlaylistMetadata(
 					playlistId,
 					payload,
 				)
+
 				if (result.isErr()) throw result.error
 
 				// 若为共享歌单（owner/editor），在同一事务内入队
@@ -831,6 +946,7 @@ export class PlaylistFacade {
 				),
 		).map((res) => {
 			playlistSyncWorker.triggerSync()
+
 			return res
 		})
 	}
@@ -844,6 +960,7 @@ export class PlaylistFacade {
 	 */
 	public async deletePlaylist(playlistId: number) {
 		const playlistRes = await this.playlistService.getPlaylistById(playlistId)
+
 		if (playlistRes.isErr()) {
 			return errAsync(
 				createFacadeError('PlaylistDeleteFailed', '读取播放列表失败', {
@@ -851,7 +968,9 @@ export class PlaylistFacade {
 				}),
 			)
 		}
+
 		const playlist = playlistRes.value
+
 		if (!playlist) {
 			return errAsync(
 				createFacadeError(
@@ -882,6 +1001,7 @@ export class PlaylistFacade {
 					const resp = await this.bbplayerApi.playlists[':id'].$delete({
 						param: { id: shareId },
 					})
+
 					if (!resp.ok && resp.status !== 404 && resp.status !== 403) {
 						const body = await resp.json().catch(() => ({}))
 						throw createFacadeError(
@@ -890,14 +1010,17 @@ export class PlaylistFacade {
 							{ cause: body },
 						)
 					}
+
 					if (resp.status === 404 || resp.status === 403) {
-						logger.warning('远端歌单已不存在或权限丢失，跳过云端删除', {
-							playlistId,
-							shareId,
+						logger.warning('playlist.remote_delete.skipped', {
+							'playlist.id': playlistId,
+							'playlist.share_id': shareId,
 						})
 					}
+
 					const deleteRes =
 						await this.playlistService.deletePlaylist(playlistId)
+
 					if (deleteRes.isErr()) throw deleteRes.error
 				} else if (shareRole === 'subscriber' || shareRole === 'editor') {
 					// subscriber/editor：服务端解除成员关系
@@ -906,6 +1029,7 @@ export class PlaylistFacade {
 					].members.me.$delete({
 						param: { id: shareId },
 					})
+
 					if (!resp.ok && resp.status !== 404 && resp.status !== 403) {
 						const body = await resp.json().catch(() => ({}))
 						throw createFacadeError(
@@ -914,21 +1038,21 @@ export class PlaylistFacade {
 							{ cause: body },
 						)
 					}
+
 					if (resp.status === 404 || resp.status === 403) {
-						logger.warning(
-							'远端歌单已被删除或已解除成员关系，继续清理本地关联',
-							{
-								playlistId,
-								shareId,
-							},
-						)
+						logger.warning('playlist.remote_disconnect.continued', {
+							'playlist.id': playlistId,
+							'playlist.share_id': shareId,
+						})
 					}
 
 					await this.db.transaction(async (tx) => {
 						const txPlaylist = this.playlistService.withDB(tx)
+
 						if (shareRole === 'subscriber') {
 							// subscriber：删除本地副本
 							const r = await txPlaylist.deletePlaylist(playlistId)
+
 							if (r.isErr()) throw r.error
 						} else {
 							// editor：保留本地数据，仅断开共享连接
@@ -937,6 +1061,7 @@ export class PlaylistFacade {
 								shareRole: null,
 								lastShareSyncAt: null,
 							})
+
 							if (r.isErr()) throw r.error
 						}
 					})

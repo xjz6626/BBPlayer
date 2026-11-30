@@ -15,8 +15,9 @@ import {
 
 import Button from '@/components/common/Button'
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
+import PlaylistDetailLayout from '@/components/layout/PlaylistDetailLayout'
 import ThemedRefreshControl, {
-	ThemedRefreshIndicator,
+	ThemedRefreshListHeader,
 } from '@/components/theme/ThemedRefreshControl'
 import { PlaylistError } from '@/features/playlist/remote/components/PlaylistError'
 import { TrackList } from '@/features/playlist/remote/components/RemoteTrackList'
@@ -41,9 +42,11 @@ const mapPreviewTrackToBilibiliTrack = (
 ): BilibiliTrack => {
 	const baseId = bv2av(track.bilibili_bvid)
 	const cidNum = track.bilibili_cid ? Number(track.bilibili_cid) : undefined
+
 	const id = Number.isFinite(baseId)
 		? baseId * 1000 + (cidNum ?? 0) + index
 		: index + 1
+
 	const artistRemoteId = track.artist_id ?? null
 	const artistNumericId = artistRemoteId ? Number(artistRemoteId) : undefined
 
@@ -81,15 +84,18 @@ const trackMenuItems = () => []
 
 export default function SharedPlaylistPreviewPage() {
 	const isListReady = useScreenTransitionReady()
+
 	const { shareId, inviteCode } = useLocalSearchParams<{
 		shareId?: string
 		inviteCode?: string
 	}>()
+
 	const router = useRouter()
 	const theme = useTheme()
 	const { colors } = theme
 	const [refreshing, setRefreshing] = useState(false)
 	const parsedShareId = typeof shareId === 'string' ? shareId : undefined
+
 	const parsedInviteCode =
 		typeof inviteCode === 'string' ? inviteCode : undefined
 
@@ -114,11 +120,15 @@ export default function SharedPlaylistPreviewPage() {
 	// 引导提示：说明点击按钮后的权限
 	const getActionHint = () => {
 		if (isFullMember) return null // 已是成员，无需提示
+
 		if (canUpgradeToEditor) return '升级后你将可以添加、删除和排序曲目'
+
 		if (parsedInviteCode)
 			return '你将以协作编辑者身份加入，可以添加、删除和排序曲目'
+
 		return '订阅后你只能查看此歌单的最新内容，无法修改'
 	}
+
 	const actionHint = getActionHint()
 
 	const { mutate: subscribe, isPending: isSubscribing } =
@@ -141,6 +151,7 @@ export default function SharedPlaylistPreviewPage() {
 			onError: () => void 0,
 		},
 	)
+
 	const {
 		backgroundColor,
 		primaryButtonColor,
@@ -149,6 +160,7 @@ export default function SharedPlaylistPreviewPage() {
 	} = usePlaylistBackgroundColor(coverRef, theme.dark, colors.background)
 
 	const nowForTracks = new Date()
+
 	const previewTracks = data
 		? data.tracks.map((t, idx) =>
 				mapPreviewTrackToBilibiliTrack(t, idx, nowForTracks),
@@ -156,6 +168,7 @@ export default function SharedPlaylistPreviewPage() {
 		: []
 
 	const subtitleParts: string[] = []
+
 	if (data) {
 		subtitleParts.push(`${data.playlist.trackCount} 首歌曲`)
 	}
@@ -198,177 +211,180 @@ export default function SharedPlaylistPreviewPage() {
 				<Appbar.BackAction onPress={() => router.back()} />
 			</Appbar.Header>
 
-			<View style={styles.listContainer}>
-				<TrackList
-					listRef={listRef}
-					tracks={previewTracks}
-					playTrack={playTrack}
-					trackMenuItems={trackMenuItems}
-					selection={selection}
-					ListHeaderComponent={
-						<>
-							<ThemedRefreshIndicator refreshing={refreshing} />
-							<View style={styles.playlistHeader}>
-								{/* 封面 + 文字列 */}
-								<View style={styles.headerContainer}>
-									<CoverWithPlaceHolder
-										id={data.playlist.id}
-										cover={coverRef ?? undefined}
-										title={data.playlist.title}
-										size={120}
-									/>
-									<View style={styles.headerTextContainer}>
-										<TouchableRipple
-											onPress={() => setShowFullTitle(!showFullTitle)}
-											onLongPress={async () => {
-												const ok = await Clipboard.setStringAsync(
-													data.playlist.title,
-												)
-												if (!ok) toast.error('复制失败')
-												else toast.success('已复制标题到剪贴板')
-											}}
+			<PlaylistDetailLayout
+				header={
+					<>
+						<View style={styles.playlistHeader}>
+							{/* 封面 + 文字列 */}
+							<View style={styles.headerContainer}>
+								<CoverWithPlaceHolder
+									id={data.playlist.id}
+									cover={coverRef ?? undefined}
+									title={data.playlist.title}
+									size={120}
+								/>
+								<View style={styles.headerTextContainer}>
+									<TouchableRipple
+										onPress={() => setShowFullTitle(!showFullTitle)}
+										onLongPress={async () => {
+											const ok = await Clipboard.setStringAsync(
+												data.playlist.title,
+											)
+
+											if (!ok) toast.error('复制失败')
+											else toast.success('已复制标题到剪贴板')
+										}}
+									>
+										<Text
+											variant='titleLarge'
+											style={styles.headerTitle}
+											numberOfLines={showFullTitle ? undefined : 2}
 										>
-											<Text
-												variant='titleLarge'
-												style={styles.headerTitle}
-												numberOfLines={showFullTitle ? undefined : 2}
-											>
-												{data.playlist.title}
-											</Text>
-										</TouchableRipple>
-										<Text variant='bodyMedium'>
-											{subtitleParts.join(' • ')}
+											{data.playlist.title}
 										</Text>
-										{data.owner && (
-											<View style={styles.shareInfoRow}>
-												{data.owner.avatarUrl ? (
-													<Avatar.Image
-														size={24}
-														source={{ uri: data.owner.avatarUrl }}
-													/>
-												) : (
-													<Avatar.Text
-														size={24}
-														label={data.owner.name.slice(0, 1)}
-													/>
-												)}
-												<Text
-													variant='bodySmall'
-													numberOfLines={1}
-													style={styles.shareOwnerName}
-												>
-													{data.owner.name}
-												</Text>
-											</View>
-										)}
-									</View>
-								</View>
-								{/* 订阅/升级/进入 按钮 */}
-								<View style={styles.actionsContainer}>
-									{isFullMember ? (
-										<Button
-											mode='contained'
-											icon='playlist-music'
-											onPress={handleGoToPlaylist}
-											testID='playlist-header-main-button'
-											buttonColor={primaryButtonColor}
-											textColor={primaryButtonTextColor}
-										>
-											前往歌单
-										</Button>
-									) : canUpgradeToEditor ? (
-										<Button
-											mode='contained'
-											icon='account-arrow-up'
-											onPress={handleSubscribe}
-											loading={isSubscribing}
-											disabled={isSubscribing}
-											testID='playlist-header-main-button'
-											buttonColor={primaryButtonColor}
-											textColor={primaryButtonTextColor}
-										>
-											升级为协作编辑者
-										</Button>
-									) : isAlreadyJoined ? (
-										<Button
-											mode='outlined'
-											icon='playlist-music'
-											onPress={handleGoToPlaylist}
-											testID='playlist-header-main-button'
-											textColor={secondaryButtonIconColor}
-										>
-											已订阅，前往查看
-										</Button>
-									) : (
-										<Button
-											mode='contained'
-											icon={parsedInviteCode ? 'account-plus' : 'rss'}
-											onPress={handleSubscribe}
-											loading={isSubscribing}
-											disabled={isSubscribing}
-											testID='playlist-header-main-button'
-											buttonColor={primaryButtonColor}
-											textColor={primaryButtonTextColor}
-										>
-											{parsedInviteCode ? '加入协作编辑' : '订阅共享歌单'}
-										</Button>
+									</TouchableRipple>
+									<Text variant='bodyMedium'>{subtitleParts.join(' • ')}</Text>
+									{data.owner && (
+										<View style={styles.shareInfoRow}>
+											{data.owner.avatarUrl ? (
+												<Avatar.Image
+													size={24}
+													source={{ uri: data.owner.avatarUrl }}
+												/>
+											) : (
+												<Avatar.Text
+													size={24}
+													label={data.owner.name.slice(0, 1)}
+												/>
+											)}
+											<Text
+												variant='bodySmall'
+												numberOfLines={1}
+												style={styles.shareOwnerName}
+											>
+												{data.owner.name}
+											</Text>
+										</View>
 									)}
 								</View>
-								{/* 权限说明提示 */}
-								{actionHint && (
-									<Banner
-										visible
-										icon='information-outline'
-										style={styles.hintBanner}
-									>
-										{actionHint}
-									</Banner>
-								)}
-								{/* 描述 */}
-								<Text
-									variant='bodyMedium'
-									style={[
-										styles.description,
-										!!data.playlist.description && styles.descriptionMargin,
-									]}
-								>
-									{data.playlist.description ?? ''}
-								</Text>
-								<Divider />
 							</View>
-							{data.playlist.trackCount > data.previewLimit && (
-								<Text
-									variant='bodySmall'
-									style={styles.previewHint}
+							{/* 订阅/升级/进入 按钮 */}
+							<View style={styles.actionsContainer}>
+								{isFullMember ? (
+									<Button
+										mode='contained'
+										icon='playlist-music'
+										onPress={handleGoToPlaylist}
+										testID='playlist-header-main-button'
+										buttonColor={primaryButtonColor}
+										textColor={primaryButtonTextColor}
+									>
+										前往歌单
+									</Button>
+								) : canUpgradeToEditor ? (
+									<Button
+										mode='contained'
+										icon='account-arrow-up'
+										onPress={handleSubscribe}
+										loading={isSubscribing}
+										disabled={isSubscribing}
+										testID='playlist-header-main-button'
+										buttonColor={primaryButtonColor}
+										textColor={primaryButtonTextColor}
+									>
+										升级为协作编辑者
+									</Button>
+								) : isAlreadyJoined ? (
+									<Button
+										mode='outlined'
+										icon='playlist-music'
+										onPress={handleGoToPlaylist}
+										testID='playlist-header-main-button'
+										textColor={secondaryButtonIconColor}
+									>
+										已订阅，前往查看
+									</Button>
+								) : (
+									<Button
+										mode='contained'
+										icon={parsedInviteCode ? 'account-plus' : 'rss'}
+										onPress={handleSubscribe}
+										loading={isSubscribing}
+										disabled={isSubscribing}
+										testID='playlist-header-main-button'
+										buttonColor={primaryButtonColor}
+										textColor={primaryButtonTextColor}
+									>
+										{parsedInviteCode ? '加入协作编辑' : '订阅共享歌单'}
+									</Button>
+								)}
+							</View>
+							{/* 权限说明提示 */}
+							{actionHint && (
+								<Banner
+									visible
+									icon='information-outline'
+									style={styles.hintBanner}
 								>
-									仅展示前 {data.previewLimit} 首，订阅后会自动拉取完整曲目。
-								</Text>
+									{actionHint}
+								</Banner>
 							)}
-						</>
-					}
-					refreshControl={
-						<ThemedRefreshControl
-							refreshing={refreshing}
-							onRefresh={async () => {
-								setRefreshing(true)
-								await refetch()
-								setRefreshing(false)
-							}}
-							colors={[colors.primary]}
-							progressViewOffset={50}
-						/>
-					}
-				/>
-			</View>
+							{/* 描述 */}
+							<Text
+								variant='bodyMedium'
+								style={[
+									styles.description,
+									!!data.playlist.description && styles.descriptionMargin,
+								]}
+							>
+								{data.playlist.description ?? ''}
+							</Text>
+							<Divider />
+						</View>
+						{data.playlist.trackCount > data.previewLimit && (
+							<Text
+								variant='bodySmall'
+								style={styles.previewHint}
+							>
+								仅展示前 {data.previewLimit} 首，订阅后会自动拉取完整曲目。
+							</Text>
+						)}
+					</>
+				}
+			>
+				{(listHeader) => (
+					<TrackList
+						listRef={listRef}
+						tracks={previewTracks}
+						playTrack={playTrack}
+						trackMenuItems={trackMenuItems}
+						selection={selection}
+						ListHeaderComponent={
+							<ThemedRefreshListHeader refreshing={refreshing}>
+								{listHeader}
+							</ThemedRefreshListHeader>
+						}
+						refreshControl={
+							<ThemedRefreshControl
+								refreshing={refreshing}
+								onRefresh={async () => {
+									setRefreshing(true)
+									await refetch()
+									setRefreshing(false)
+								}}
+								colors={[colors.primary]}
+								progressViewOffset={50}
+							/>
+						}
+					/>
+				)}
+			</PlaylistDetailLayout>
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
 	container: {
-		flex: 1,
-	},
-	listContainer: {
 		flex: 1,
 	},
 	previewHint: {

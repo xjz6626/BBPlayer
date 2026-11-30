@@ -8,6 +8,7 @@ import ThemedRefreshControl, {
 } from '@/components/theme/ThemedRefreshControl'
 import { DataFetchingError } from '@/features/library/shared/DataFetchingError'
 import TabDisable from '@/features/library/shared/TabDisabled'
+import { useLibraryGrid } from '@/features/library/shared/useLibraryGrid'
 import { CollectionListSkeleton } from '@/features/library/skeletons/LibraryTabSkeleton'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { useInfiniteCollectionsList } from '@/hooks/queries/bilibili/favorite'
@@ -23,11 +24,13 @@ const renderCollectionItem = ({ item }: { item: BilibiliCollection }) => (
 
 const CollectionListComponent = memo(() => {
 	const { colors } = useTheme()
+	const { columns } = useLibraryGrid()
 	const haveTrack = useCurrentTrack()
 	const [refreshing, setRefreshing] = useState(false)
 	const enable = useAppStore((state) => state.hasBilibiliCookie())
 
 	const { data: userInfo } = usePersonalInformation()
+
 	const {
 		data: collections,
 		isPending: collectionsIsPending,
@@ -81,6 +84,7 @@ const CollectionListComponent = memo(() => {
 				</Text>
 			</View>
 			<LegendList
+				numColumns={columns}
 				data={collections.pages.flatMap((page) => page.list)}
 				renderItem={renderCollectionItem}
 				recycleItems
@@ -112,11 +116,13 @@ const styles = StyleSheet.create({
 		marginHorizontal: 16,
 	},
 	headerContainer: {
-		height: 48,
+		minHeight: 48,
 		marginBottom: 8,
 		flexDirection: 'row',
 		alignItems: 'center',
 		justifyContent: 'space-between',
+		flexWrap: 'wrap',
+		columnGap: 8,
 	},
 	headerTitle: {
 		fontWeight: 'bold',

@@ -1,6 +1,8 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-
 import useAppStore from '@/hooks/stores/useAppStore'
+import {
+	useTracedInfiniteQuery,
+	useTracedQuery,
+} from '@/hooks/utils/useTracedQuery'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import { queryClient } from '@/lib/config/queryClient'
 import type { BilibiliDynamicFeedUpdate } from '@/types/apis/bilibili'
@@ -20,7 +22,8 @@ export const dynamicFeedQueryKeys = {
 export const useBilibiliDynamicFeed = (hostMid?: number) => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
-	return useInfiniteQuery({
+	return useTracedInfiniteQuery({
+		span: { name: 'bilibili.dynamic.feed' },
 		queryKey: dynamicFeedQueryKeys.feed(hostMid),
 		queryFn: ({ pageParam, signal }) =>
 			returnOrThrowAsync(
@@ -41,7 +44,8 @@ export const useBilibiliDynamicFeed = (hostMid?: number) => {
 export const useBilibiliFollowings = (mid?: number) => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
-	return useInfiniteQuery({
+	return useTracedInfiniteQuery({
+		span: { name: 'bilibili.dynamic.followings' },
 		queryKey: dynamicFeedQueryKeys.followings(mid ?? 0),
 		queryFn: ({ pageParam, signal }) =>
 			returnOrThrowAsync(
@@ -57,6 +61,7 @@ export const useBilibiliFollowings = (mid?: number) => {
 				(total, page) => total + (page.list?.length ?? 0),
 				0,
 			)
+
 			return loaded < lastPage.total ? lastPageParam + 1 : undefined
 		},
 		enabled: hasCookie && !!mid,
@@ -67,10 +72,12 @@ export const useBilibiliFollowings = (mid?: number) => {
 export const useBilibiliDynamicFeedUpdate = () => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'bilibili.dynamic.update' },
 		queryKey: dynamicFeedQueryKeys.update(),
 		queryFn: async ({ signal }) => {
 			const result = await bilibiliApi.getDynamicFeedUpdate({ signal })
+
 			return result.isOk() ? result.value : { update_num: 0 }
 		},
 		enabled: hasCookie,

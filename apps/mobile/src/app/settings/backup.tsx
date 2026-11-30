@@ -1,9 +1,11 @@
 import { exportBackupToDownloads } from '@bbplayer/native'
 import * as Expo from 'expo'
 import * as DocumentPicker from 'expo-document-picker'
+import { File } from 'expo-file-system'
 import { useRouter } from 'expo-router'
+import * as Sharing from 'expo-sharing'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ScrollView, StyleSheet, View } from 'react-native'
+import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import {
 	Appbar,
 	Divider,
@@ -17,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Button from '@/components/common/Button'
 import IconButton from '@/components/common/IconButton'
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
+import { useSettingsSplit } from '@/components/layout/SettingsNavigation'
 import { alert } from '@/components/modals/AlertModal'
 import {
 	useCloudBackupMutation,
@@ -40,8 +43,40 @@ import type { WebDavEntry } from '@/lib/backup/webdav-client'
 import { toastAndLogError } from '@/utils/error-handling'
 import toast from '@/utils/toast'
 
+async function pickBackupFile() {
+	const result = await DocumentPicker.getDocumentAsync()
+
+	return result.canceled ? undefined : result.assets?.[0]?.uri
+}
+
+async function exportLocalBackup() {
+	const uri = await createBackup()
+	const backupFile = new File(uri)
+
+	try {
+		if (Platform.OS === 'ios') {
+			await Sharing.shareAsync(uri, {
+				mimeType: 'application/zip',
+				UTI: 'public.zip-archive',
+			})
+		} else {
+			const downloadsUri = exportBackupToDownloads(
+				uri,
+				`backup-${Date.now()}.zip`,
+				'application/zip',
+			)
+
+			if (!downloadsUri) throw new Error('无法写入文件')
+			toast.success('已导出到下载目录/bbplayer-backup')
+		}
+	} finally {
+		if (backupFile.exists) backupFile.delete()
+	}
+}
+
 export default function BackupSettingsPage() {
 	const router = useRouter()
+	const split = useSettingsSplit()
 	const colors = useTheme().colors
 	const insets = useSafeAreaInsets()
 	const haveTrack = useCurrentTrack()
@@ -51,9 +86,11 @@ export default function BackupSettingsPage() {
 	const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl ?? '')
 	const [username, setUsername] = useState(initialConfig?.username ?? '')
 	const [password, setPassword] = useState('')
+
 	const [directory, setDirectory] = useState(
 		initialConfig?.directory ?? '/BBPlayer',
 	)
+
 	const [isExporting, setIsExporting] = useState(false)
 	const [isImporting, setIsImporting] = useState(false)
 	const isExportingRef = useRef(false)
@@ -70,6 +107,7 @@ export default function BackupSettingsPage() {
 		isFetching: isRefreshing,
 		refetch: refetchBackups,
 	} = useWebDavBackups(currentConfig(), password)
+
 	const testConnectionMutation = useTestWebDavConnectionMutation()
 	const cloudBackupMutation = useCloudBackupMutation()
 	const cloudRestoreMutation = useCloudRestoreMutation(showRestartPrompt)
@@ -92,10 +130,12 @@ export default function BackupSettingsPage() {
 	}, [])
 
 	const handleSaveConfig = async () => {
+		const savedPassword = password || undefined
+
 		try {
 			const config = currentConfig()
 			await createMobileWebDavClient(config, password)
-			await saveWebDavConfig(config, password || undefined)
+			await saveWebDavConfig(config, savedPassword)
 			toast.success('WebDAV 配置已保存')
 		} catch (error) {
 			toastAndLogError('保存 WebDAV 配置失败', error, 'UI.Settings.Backup')
@@ -115,45 +155,41 @@ export default function BackupSettingsPage() {
 		if (isExportingRef.current) return
 		isExportingRef.current = true
 		setIsExporting(true)
+
 		try {
-			const uri = await createBackup()
-			const downloadsUri = exportBackupToDownloads(
-				uri,
-				`backup-${Date.now()}.zip`,
-				'application/zip',
-			)
-			if (!downloadsUri) throw new Error('无法写入文件')
-			toast.success('已导出到下载目录/bbplayer-backup')
+			await exportLocalBackup()
 		} catch (error) {
 			toastAndLogError('导出失败', error, 'UI.Settings.Backup')
-		} finally {
-			setIsExporting(false)
-			isExportingRef.current = false
 		}
+
+		setIsExporting(false)
+		isExportingRef.current = false
 	}
 
 	const handleLocalImport = async () => {
 		if (isImportingRef.current) return
 		isImportingRef.current = true
 		setIsImporting(true)
+
 		try {
-			const result = await DocumentPicker.getDocumentAsync()
-			const file = result.canceled ? undefined : result.assets?.[0]
-			if (!file) return
-			await restoreBackup(file.uri)
-			showRestartPrompt()
+			const uri = await pickBackupFile()
+
+			if (uri) {
+				await restoreBackup(uri)
+				showRestartPrompt()
+			}
 		} catch (error) {
 			toastAndLogError('导入失败', error, 'UI.Settings.Backup')
-		} finally {
-			setIsImporting(false)
-			isImportingRef.current = false
 		}
+
+		setIsImporting(false)
+		isImportingRef.current = false
 	}
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header>
-				<Appbar.BackAction onPress={() => router.back()} />
+				{!split && <Appbar.BackAction onPress={() => router.back()} />}
 				<Appbar.Content title='数据与备份' />
 			</Appbar.Header>
 			<ScrollView
@@ -169,6 +205,7 @@ export default function BackupSettingsPage() {
 				/>
 				<View style={styles.buttonRow}>
 					<Button
+						testID='backup-local-export'
 						mode='outlined'
 						icon='export-variant'
 						loading={isExporting}
@@ -178,6 +215,7 @@ export default function BackupSettingsPage() {
 						导出数据
 					</Button>
 					<Button
+						testID='backup-local-import'
 						mode='outlined'
 						icon='import'
 						loading={isImporting}
@@ -234,6 +272,7 @@ export default function BackupSettingsPage() {
 				/>
 				<View style={styles.buttonRow}>
 					<Button
+						testID='backup-webdav-test'
 						mode='outlined'
 						loading={testConnectionMutation.isPending}
 						disabled={!baseUrl.trim() || testConnectionMutation.isPending}
@@ -247,6 +286,7 @@ export default function BackupSettingsPage() {
 						测试连接
 					</Button>
 					<Button
+						testID='backup-webdav-save-config'
 						mode='contained-tonal'
 						disabled={!baseUrl.trim()}
 						onPress={() => void handleSaveConfig()}
@@ -255,6 +295,7 @@ export default function BackupSettingsPage() {
 					</Button>
 				</View>
 				<Button
+					testID='backup-webdav-upload'
 					mode='contained'
 					icon='cloud-upload'
 					loading={cloudBackupMutation.isPending}
@@ -283,6 +324,7 @@ export default function BackupSettingsPage() {
 				<View style={styles.listHeader}>
 					<Text variant='titleMedium'>云端备份</Text>
 					<IconButton
+						testID='backup-webdav-refresh'
 						icon='refresh'
 						size={20}
 						loading={isRefreshing}
@@ -300,6 +342,7 @@ export default function BackupSettingsPage() {
 				) : (
 					entries?.map((entry) => (
 						<List.Item
+							testID='backup-webdav-entry'
 							key={entry.path}
 							title={formatBackupDate(entry)}
 							description={`${formatBytes(entry.size)} · ${entry.name}`}
@@ -311,6 +354,7 @@ export default function BackupSettingsPage() {
 							)}
 							right={() => (
 								<IconButton
+									testID='backup-webdav-restore'
 									icon='cloud-download'
 									size={20}
 									loading={
@@ -360,7 +404,9 @@ function formatBackupDate(entry: WebDavEntry): string {
 
 function formatBytes(size: number): string {
 	if (size < 1024) return `${size} B`
+
 	if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+
 	return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 

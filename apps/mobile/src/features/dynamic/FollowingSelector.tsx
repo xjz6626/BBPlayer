@@ -68,6 +68,7 @@ export default function FollowingSelector({
 				}
 				renderItem={({ item }) => {
 					const selected = item.mid === selectedMid
+
 					return (
 						<TouchableRipple
 							onPress={() => onSelect(item.mid)}
@@ -104,7 +105,7 @@ export default function FollowingSelector({
 						<View style={styles.loading}>
 							<ActivityIndicator size='small' />
 						</View>
-					) : null
+					) : undefined
 				}
 			/>
 		</View>

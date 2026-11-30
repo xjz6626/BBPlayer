@@ -78,6 +78,7 @@ const renderItemDefault = ({
 	extraData,
 }: ListRenderItemInfoWithExtraData<BilibiliTrack, ExtraData>) => {
 	if (!extraData) throw new Error('Extradata 不存在')
+
 	const {
 		playTrack,
 		trackMenuItems,
@@ -85,6 +86,7 @@ const renderItemDefault = ({
 		showItemCover,
 		currentTrackIdRef,
 	} = extraData
+
 	return (
 		<TrackListItem
 			index={index}
@@ -128,7 +130,8 @@ export function TrackList({
 	hasNextPage,
 	renderCustomItem,
 	listRef,
-	...flashListProps
+	ListFooterComponent,
+	...legendListProps
 }: TrackListProps) {
 	const { colors } = useTheme()
 	const currentTrackId = useCurrentTrackId()
@@ -182,10 +185,10 @@ export function TrackList({
 						>
 							•
 						</Text>
-					) : null) ?? flashListProps.ListFooterComponent
+					) : null) ?? ListFooterComponent
 				}
 				ListEmptyComponent={
-					flashListProps.ListEmptyComponent ?? (
+					legendListProps.ListEmptyComponent ?? (
 						<Text
 							style={[styles.emptyList, { color: colors.onSurfaceVariant }]}
 						>
@@ -193,7 +196,7 @@ export function TrackList({
 						</Text>
 					)
 				}
-				{...flashListProps}
+				{...legendListProps}
 			/>
 		</>
 	)

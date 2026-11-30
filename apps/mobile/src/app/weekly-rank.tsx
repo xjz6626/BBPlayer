@@ -42,6 +42,7 @@ export default function WeeklyRankPage() {
 				),
 		[data],
 	)
+
 	const listSections = useMemo(
 		() =>
 			(data?.sections ?? []).map((section) => ({
@@ -54,6 +55,7 @@ export default function WeeklyRankPage() {
 	const refresh = useCallback(async () => {
 		setRefreshing(true)
 		clearWeeklyVocalRankCache()
+
 		try {
 			await queryClient.refetchQueries({ queryKey: weeklyVocalRankQueryKey })
 		} finally {
@@ -65,8 +67,10 @@ export default function WeeklyRankPage() {
 		(entry: WeeklyRankEntry) => {
 			if (!entry.detail) {
 				toast.error('这首歌的详情暂时加载失败')
+
 				return
 			}
+
 			void playTrack(mapBilibiliVideoDetailsToTrack(entry.detail))
 		},
 		[playTrack],
@@ -75,17 +79,22 @@ export default function WeeklyRankPage() {
 	const playAll = useCallback(async () => {
 		if (tracks.length === 0) {
 			toast.error('没有可播放的歌曲')
+
 			return
 		}
+
 		const persistResult = await syncFacade.addTracksToLocal(tracks)
+
 		if (persistResult.isErr()) {
 			toastAndLogError(
 				'播放全部失败，歌曲入库时发生错误',
 				persistResult.error,
 				'WeeklyRank.PlayAll',
 			)
+
 			return
 		}
+
 		await addToQueue({
 			tracks: persistResult.value,
 			playNow: true,

@@ -4,7 +4,6 @@ import type { TrueSheet } from '@lodev09/react-native-true-sheet'
 import { and, eq } from 'drizzle-orm'
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite'
 import { useImage } from 'expo-image'
-import { useObserve } from 'expo-observe'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import {
 	useCallback,
@@ -14,6 +13,7 @@ import {
 	useRef,
 	useState,
 } from 'react'
+import type { ViewInstance } from 'react-native'
 import { StyleSheet, View } from 'react-native'
 import { Appbar, MD3Theme, Text, useTheme } from 'react-native-paper'
 import { Searchbar as SearchBar } from 'react-native-paper'
@@ -26,6 +26,7 @@ import Animated, {
 import ActivityIndicator from '@/components/common/ActivityIndicator'
 import { MenuView } from '@/components/common/FunctionalMenu'
 import IconButton from '@/components/common/IconButton'
+import PlaylistDetailLayout from '@/components/layout/PlaylistDetailLayout'
 import { alert } from '@/components/modals/AlertModal'
 import { PlaylistHeader } from '@/features/playlist/local/components/LocalPlaylistHeader'
 import { TrackListItem } from '@/features/playlist/local/components/LocalPlaylistItem'
@@ -36,7 +37,17 @@ import { SharedPlaylistMembersSheet } from '@/features/playlist/local/components
 import { SyncFailuresSheet } from '@/features/playlist/local/components/SyncFailuresSheet'
 import { useLocalPlaylistMenu } from '@/features/playlist/local/hooks/useLocalPlaylistMenu'
 import { useLocalPlaylistPlayer } from '@/features/playlist/local/hooks/useLocalPlaylistPlayer'
+import { usePlaylistSort } from '@/features/playlist/local/hooks/usePlaylistSort'
 import { useTrackSelection } from '@/features/playlist/local/hooks/useTrackSelection'
+import {
+	DEFAULT_PLAYLIST_SORT,
+	getPlaylistSortId,
+	getPlaylistSortLabel,
+	isCustomSort,
+	PLAYLIST_SORT_OPTIONS,
+	sortTracks,
+} from '@/features/playlist/local/sort'
+import { useMultiPageResume } from '@/features/playlist/resume/useMultiPageResume'
 import { PlaylistPageSkeleton } from '@/features/playlist/skeletons/PlaylistSkeleton'
 import {
 	useBatchDeleteTracksFromLocalPlaylist,
@@ -49,6 +60,7 @@ import {
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
 	useAllPlaylistsContainingTrack,
+	usePlaylistContents,
 	usePlaylistContentsInfinite,
 	usePlaylistMetadata,
 	useSearchTracksInPlaylist,
@@ -77,6 +89,11 @@ import toast from '@/utils/toast'
 const SORT_ICON = Icon.select({
 	ios: 'arrow.up.and.down.text.horizontal',
 	android: import('@expo/material-symbols/sort.xml'),
+})
+
+const REORDER_ICON = Icon.select({
+	ios: 'line.3.horizontal',
+	android: import('@expo/material-symbols/drag_handle.xml'),
 })
 
 const EDIT_ICON = Icon.select({
@@ -126,12 +143,14 @@ const SELECT_MODE_ITEM_HEIGHT = 69
 
 /** px from top/bottom edge of list container that triggers auto-scroll */
 const EDGE_ZONE = 80
+
 /** px scrolled per auto-scroll tick (~16 ms) */
 const SCROLL_SPEED = 8
 
 type PlaylistContentsData = NonNullable<
 	ReturnType<typeof usePlaylistContentsInfinite>['data']
 >
+
 type PlaylistMetadata = NonNullable<
 	ReturnType<typeof usePlaylistMetadata>['data']
 >
@@ -142,6 +161,7 @@ const deletePlaylistDialogPrompt = (
 ) => {
 	if (!playlistMetadata || playlistMetadata.shareId === null)
 		return '确定要删除此播放列表吗？'
+
 	switch (playlistMetadata?.shareRole) {
 		case 'owner':
 			return (
@@ -171,18 +191,15 @@ const deletePlaylistDialogPrompt = (
 				</>
 			)
 	}
+
 	return <Text>确定要删除此播放列表吗？</Text>
 }
 
 export default function LocalPlaylistPage() {
 	const isListReady = useScreenTransitionReady()
 	const { id } = useLocalSearchParams<{ id: string }>()
-	const { markInteractive } = useObserve()
 	const router = useRouter()
 
-	useEffect(() => {
-		markInteractive()
-	}, [markInteractive])
 	const {
 		data: playlistData,
 		isPending: isPlaylistDataPending,
@@ -191,6 +208,7 @@ export default function LocalPlaylistPage() {
 		hasNextPage: hasNextPagePlaylistData,
 		isFetchingNextPage: isFetchingNextPagePlaylistData,
 	} = usePlaylistContentsInfinite(Number(id), 30, 15)
+
 	const {
 		data: playlistMetadata,
 		isPending: isPlaylistMetadataPending,
@@ -207,15 +225,19 @@ export default function LocalPlaylistPage() {
 	useEffect(() => {
 		if (!isPlaylistNotFound) return
 		toast.error('播放列表不存在或已被删除')
+
 		if (router.canGoBack()) router.back()
 		else router.replace('/(tabs)')
 	}, [isPlaylistNotFound, router])
 
 	if (typeof id !== 'string') return null
+
 	if (isPlaylistDataPending || isPlaylistMetadataPending || !isListReady)
 		return <PlaylistPageSkeleton animate={isListReady} />
+
 	if (isPlaylistDataError || isPlaylistMetadataError)
 		return <PlaylistError text='加载播放列表内容失败' />
+
 	if (!playlistData || !playlistMetadata)
 		return <PlaylistError text='播放列表不存在或已被删除' />
 
@@ -258,6 +280,7 @@ function LocalPlaylistContent({
 	const [startSearch, setStartSearch] = useState(false)
 	const searchbarHeight = useSharedValue(0)
 	const deferredQuery = useDeferredValue(searchQuery)
+
 	const {
 		selected,
 		selectMode,
@@ -272,14 +295,19 @@ function LocalPlaylistContent({
 	const membersSheetRef = useRef<TrueSheet>(null)
 	const syncFailuresSheetRef = useRef<TrueSheet>(null)
 	const [membersSheetMounted, setMembersSheetMounted] = useState(false)
+
 	const [syncFailuresSheetMounted, setSyncFailuresSheetMounted] =
 		useState(false)
+
 	const setMembersSheetRef = useCallback((sheet: TrueSheet | null) => {
 		membersSheetRef.current = sheet
+
 		if (sheet) void sheet.present()
 	}, [])
+
 	const setSyncFailuresSheetRef = useCallback((sheet: TrueSheet | null) => {
 		syncFailuresSheetRef.current = sheet
+
 		if (sheet) void sheet.present()
 	}, [])
 
@@ -289,10 +317,12 @@ function LocalPlaylistContent({
 		toggle,
 		enter: enterSelectMode,
 	}
+
 	const openModal = useModalStore((state) => state.open)
 
 	const { data: playlistsContainingCurrentTrack } =
 		useAllPlaylistsContainingTrack(currentTrack?.uniqueKey)
+
 	const allLoadedTracks =
 		(
 			playlistData?.pages as Array<{
@@ -301,6 +331,7 @@ function LocalPlaylistContent({
 				nextPageFirstSortKey?: string
 			}>
 		)?.flatMap((page) => page.tracks) ?? []
+
 	/** DB `sort_key` values parallel to allLoadedTracks (needed for reorder mutation) */
 	const allLoadedSortKeys =
 		(
@@ -311,23 +342,85 @@ function LocalPlaylistContent({
 			}>
 		)?.flatMap((page) => page.sortKeys) ?? []
 
+	const [sort, setSort] = usePlaylistSort(Number(id))
+	const isSorted = !isCustomSort(sort)
+
+	/** 从多 P 视频同步来的播放列表，可以续播 */
+	const isMultiPage = playlistMetadata.type === 'multi_page'
+
+	// 非自定义顺序时需要整个歌单才能正确排序，此时不再走分页。
+	// 多 P 视频续播也要按完整的分 P 顺序找下一 P
+	const {
+		data: allPlaylistTracks,
+		isError: isAllPlaylistTracksError,
+		error: allPlaylistTracksError,
+	} = usePlaylistContents(Number(id), isSorted || isMultiPage)
+
+	/** 完整歌单已就绪，可以展示排序结果 */
+	const isSortedReady = isSorted && !!allPlaylistTracks
+
+	/** 完整歌单加载中：先展示（变暗的）分页数据，等待排序结果 */
+	const isSortedPending =
+		isSorted && !allPlaylistTracks && !isAllPlaylistTracksError
+
+	/**
+	 * 页面实际生效的排序：完整歌单加载失败且没有缓存时回退到自定义顺序。
+	 * 列表、搜索结果和播放队列都以它为准，保证三者顺序一致。
+	 */
+	const effectiveSort =
+		isSorted && isAllPlaylistTracksError && !allPlaylistTracks
+			? DEFAULT_PLAYLIST_SORT
+			: sort
+
+	const isSortFallback = isSorted && effectiveSort !== sort
+
+	// 完整歌单加载失败时回退到可继续分页的自定义顺序，避免只能看到部分歌曲。
+	// 若仍有上次成功的缓存，则继续按缓存排序展示，只记录错误
+	useEffect(() => {
+		// 只为续播加载的完整歌单失败时不打扰，没有续播按钮而已
+		if (!isAllPlaylistTracksError || !isSorted) return
+		toastAndLogError(
+			isSortFallback
+				? '加载完整歌单失败，暂按自定义顺序显示'
+				: '刷新完整歌单失败',
+			allPlaylistTracksError,
+			SCOPE,
+		)
+	}, [
+		isAllPlaylistTracksError,
+		allPlaylistTracksError,
+		isSortFallback,
+		isSorted,
+	])
+
+	const sortedAllTracks = useMemo(
+		() => (isSorted ? sortTracks(allPlaylistTracks ?? [], sort) : []),
+		[allPlaylistTracks, isSorted, sort],
+	)
+
 	const isOffline = useIsActuallyOffline()
 
-	const loadedTrackKeys = allLoadedTracks.map((t) => t.uniqueKey)
+	const displayedSourceTracks = isSortedReady
+		? sortedAllTracks
+		: allLoadedTracks
+
+	const loadedTrackKeys = displayedSourceTracks.map((t) => t.uniqueKey)
 	const { data: downloadStatus } = useBatchDownloadStatus(loadedTrackKeys)
 
 	const playableOfflineKeys = (() => {
-		if (!allLoadedTracks.length) return new Set<string>()
+		if (!displayedSourceTracks.length) return new Set<string>()
 
 		const keys = new Set<string>()
 		const urisToCheck: { uniqueKey: string; uri: string }[] = []
 
-		for (const track of allLoadedTracks) {
+		for (const track of displayedSourceTracks) {
 			if (track.source === 'local') {
 				keys.add(track.uniqueKey)
 				continue
 			}
+
 			const uri = getInternalPlayUri(track)
+
 			if (uri) {
 				urisToCheck.push({ uniqueKey: track.uniqueKey, uri })
 			}
@@ -336,6 +429,7 @@ function LocalPlaylistContent({
 		const validUris = new Set(
 			Orpheus.getLruCachedUris(urisToCheck.map((u) => u.uri)),
 		)
+
 		for (const item of urisToCheck) {
 			if (
 				validUris.has(item.uri) ||
@@ -344,6 +438,7 @@ function LocalPlaylistContent({
 				keys.add(item.uniqueKey)
 			}
 		}
+
 		return keys
 	})()
 
@@ -353,19 +448,27 @@ function LocalPlaylistContent({
 		error: searchError,
 	} = useSearchTracksInPlaylist(Number(id), deferredQuery, startSearch)
 
+	const sortedSearchData = useMemo(
+		() => sortTracks(searchData ?? [], effectiveSort),
+		[searchData, effectiveSort],
+	)
+
 	const finalPlaylistData = (() => {
 		if (!startSearch || !deferredQuery.trim()) {
-			return allLoadedTracks
+			return displayedSourceTracks
 		}
 
 		if (isSearchError) {
 			toastAndLogError('搜索失败', searchError, SCOPE)
+
 			return []
 		}
 
-		return searchData ?? []
+		return sortedSearchData
 	})()
+
 	const currentTrackKey = currentTrack?.uniqueKey
+
 	const currentTrackIndex = useMemo(
 		() =>
 			currentTrackKey
@@ -375,6 +478,7 @@ function LocalPlaylistContent({
 				: -1,
 		[finalPlaylistData, currentTrackKey],
 	)
+
 	const [visibleTrackKeys, setVisibleTrackKeys] = useState<string[]>([])
 	const [isLocatingCurrentTrack, setIsLocatingCurrentTrack] = useState(false)
 	const lastCurrentTrackLookupPageCountRef = useRef<number | null>(null)
@@ -382,6 +486,7 @@ function LocalPlaylistContent({
 	const isCurrentTrackInPlaylist = playlistsContainingCurrentTrack?.some(
 		(playlist) => playlist.id === Number(id),
 	)
+
 	const isCurrentTrackVisible =
 		!currentTrackKey || visibleTrackKeys.includes(currentTrackKey)
 
@@ -400,6 +505,9 @@ function LocalPlaylistContent({
 	useEffect(() => {
 		if (!isLocatingCurrentTrack || !currentTrackKey) return
 
+		// 排序结果还没出来，列表随后会重排，等完整歌单返回后再按最终位置定位
+		if (isSortedPending) return
+
 		if (currentTrackIndex !== -1) {
 			void listRef.current?.scrollToIndex({
 				index: currentTrackIndex,
@@ -410,19 +518,31 @@ function LocalPlaylistContent({
 				keys.includes(currentTrackKey) ? keys : [...keys, currentTrackKey],
 			)
 			setIsLocatingCurrentTrack(false)
+
+			return
+		}
+
+		// 排序模式下整个歌单已经加载完毕，找不到就是不在列表中
+		if (isSortedReady) {
+			setIsLocatingCurrentTrack(false)
+
 			return
 		}
 
 		if (hasNextPagePlaylistData && !isFetchingNextPagePlaylistData) {
 			const loadedPageCount = playlistData?.pages.length ?? 0
+
 			if (lastCurrentTrackLookupPageCountRef.current === loadedPageCount) {
 				setIsLocatingCurrentTrack(false)
+
 				return
 			}
+
 			lastCurrentTrackLookupPageCountRef.current = loadedPageCount
 			void fetchNextPagePlaylistData().catch(() => {
 				setIsLocatingCurrentTrack(false)
 			})
+
 			return
 		}
 
@@ -436,6 +556,8 @@ function LocalPlaylistContent({
 		hasNextPagePlaylistData,
 		isFetchingNextPagePlaylistData,
 		isLocatingCurrentTrack,
+		isSortedPending,
+		isSortedReady,
 		listRef,
 		playlistData?.pages.length,
 	])
@@ -443,6 +565,7 @@ function LocalPlaylistContent({
 	const shareMembers = useSharedPlaylistMembers(playlistMetadata?.shareId)
 	const isSharedSubscriber = playlistMetadata?.shareRole === 'subscriber'
 	const isSharedLoggedOut = !!playlistMetadata?.shareId && !bbplayerToken
+
 	const coverRef = useImage(
 		resolveBilibiliImageUrl(playlistMetadata?.coverUrl) ?? '',
 		{
@@ -461,33 +584,42 @@ function LocalPlaylistContent({
 	const { mutate: syncPlaylist } = usePlaylistSync()
 	const { mutate: deletePlaylist } = useDeletePlaylist()
 	const { mutate: editPlaylistMetadata } = useEditPlaylistMetadata()
+
 	const { mutate: deleteTrackFromLocalPlaylist } =
 		useBatchDeleteTracksFromLocalPlaylist()
+
 	const { mutate: reorderTrack } = useReorderLocalPlaylistTrack()
+
 	const { mutate: pullSharedPlaylist, isPending: isPullingShared } =
 		usePullSharedPlaylist()
 
 	const presentMembersSheet = useCallback(() => {
 		if (membersSheetRef.current) {
 			void membersSheetRef.current.present()
+
 			return
 		}
+
 		setMembersSheetMounted(true)
 	}, [])
 
 	const presentSyncFailuresSheet = useCallback(() => {
 		if (syncFailuresSheetRef.current) {
 			void syncFailuresSheetRef.current.present()
+
 			return
 		}
+
 		setSyncFailuresSheetMounted(true)
 	}, [])
 
 	const handlePressShareMember = () => {
 		if (isSharedLoggedOut) {
 			toast.error('登陆 BBPlayer 账号后才能查看共享成员')
+
 			return
 		}
+
 		if (playlistMetadata?.shareId) {
 			presentMembersSheet()
 		}
@@ -505,17 +637,21 @@ function LocalPlaylistContent({
 			toast.error(
 				'无法同步，因为未找到播放列表元数据或\u2009remoteSyncId\u2009为空',
 			)
+
 			return
 		}
 
 		if (playlistMetadata.type === 'favorite') {
 			const { expandMultiPageOnSync } = useAppStore.getState().settings
+
 			if (expandMultiPageOnSync === null) {
 				openModal('SyncOptions', {
 					favoriteId: playlistMetadata.remoteSyncId,
 				})
+
 				return
 			}
+
 			openModal(
 				'PlaylistSyncProgress',
 				{
@@ -525,6 +661,7 @@ function LocalPlaylistContent({
 				},
 				{ dismissible: false },
 			)
+
 			return
 		}
 
@@ -537,6 +674,7 @@ function LocalPlaylistContent({
 				},
 				{ dismissible: false },
 			)
+
 			return
 		}
 
@@ -553,7 +691,48 @@ function LocalPlaylistContent({
 		Number(id),
 		isOffline,
 		playableOfflineKeys,
+		effectiveSort,
 	)
+
+	// 完整歌单是自定义顺序，也就是同步时的分 P 顺序，按它数第几 P、找下一 P，不受页面排序影响
+	const multiPageParts = useMemo(
+		() =>
+			isMultiPage
+				? (allPlaylistTracks ?? []).filter(
+						(track) => track.source === 'bilibili',
+					)
+				: [],
+		[isMultiPage, allPlaylistTracks],
+	)
+
+	const { resumePart, isResumePartInPlayer, resumeCard } = useMultiPageResume(
+		multiPageParts[0]?.bilibiliMetadata.bvid,
+		multiPageParts,
+	)
+
+	/** 点了续播、等它成为当前曲目后再定位过去 */
+	const [pendingLocateKey, setPendingLocateKey] = useState<string>()
+
+	useEffect(() => {
+		if (!pendingLocateKey || pendingLocateKey !== currentTrackKey) return
+		setPendingLocateKey(undefined)
+		locateCurrentTrack()
+	}, [pendingLocateKey, currentTrackKey, locateCurrentTrack])
+
+	const handleResume = useCallback(() => {
+		if (!resumePart) return
+
+		// 播放器里暂停着的就是这一 P：接着放，不再重新加队列
+		if (isResumePartInPlayer) {
+			void Orpheus.play()
+		} else {
+			// 和播放全部一样把整个列表放进队列，从这一 P 开始，后面的分 P 接着放
+			void playAll(resumePart.uniqueKey)
+		}
+
+		setPendingLocateKey(resumePart.uniqueKey)
+	}, [resumePart, isResumePartInPlayer, playAll])
+
 	const pullingIcon = useMemo(
 		() => () => (
 			<ActivityIndicator
@@ -591,8 +770,10 @@ function LocalPlaylistContent({
 
 	const clearInvalidVideos = async () => {
 		const tracksResult = await playlistService.getPlaylistTracks(Number(id))
+
 		if (tracksResult.isErr()) {
 			toastAndLogError('获取播放列表歌曲失败', tracksResult.error, SCOPE)
+
 			return
 		}
 
@@ -602,8 +783,10 @@ function LocalPlaylistContent({
 					track.source === 'bilibili' && !track.bilibiliMetadata.videoIsValid,
 			)
 			.map((track) => track.id)
+
 		if (invalidTrackIds.length === 0) {
 			toast.info('没有需要清除的失效视频')
+
 			return
 		}
 
@@ -618,21 +801,28 @@ function LocalPlaylistContent({
 			startSearch && deferredQuery.trim()
 				? await playlistService.searchTrackInPlaylist(Number(id), deferredQuery)
 				: await playlistService.getPlaylistTracks(Number(id))
+
 		if (tracksResult.isErr()) {
 			toastAndLogError('获取播放列表歌曲失败', tracksResult.error, SCOPE)
+
 			return null
 		}
+
 		return tracksResult.value
 	}
 
 	const selectAllTracks = async () => {
 		setIsResolvingSelection(true)
+
 		try {
 			const tracks = await getSelectionScopeTracks()
+
 			if (!tracks) {
 				setIsResolvingSelection(false)
+
 				return
 			}
+
 			setSelected(new Set(tracks.map((track) => track.id)))
 			setIsResolvingSelection(false)
 		} catch {
@@ -642,12 +832,16 @@ function LocalPlaylistContent({
 
 	const invertSelectedTracks = async () => {
 		setIsResolvingSelection(true)
+
 		try {
 			const tracks = await getSelectionScopeTracks()
+
 			if (!tracks) {
 				setIsResolvingSelection(false)
+
 				return
 			}
+
 			setSelected(
 				new Set(
 					tracks
@@ -663,16 +857,21 @@ function LocalPlaylistContent({
 
 	const openBatchAddTracksModal = async () => {
 		setIsResolvingSelection(true)
+
 		try {
 			const tracksResult = await playlistService.getPlaylistTracks(Number(id))
+
 			if (tracksResult.isErr()) {
 				toastAndLogError('获取播放列表歌曲失败', tracksResult.error, SCOPE)
 				setIsResolvingSelection(false)
+
 				return
 			}
+
 			const selectedTracks = tracksResult.value.filter((track) =>
 				selected.has(track.id),
 			)
+
 			openModal('BatchAddTracksToLocalPlaylist', {
 				payloads: selectedTracks.map((track) => ({
 					track: { ...track, artistId: track.artist?.id },
@@ -700,6 +899,7 @@ function LocalPlaylistContent({
 
 	usePreventRemove(startSearch || selectMode, () => {
 		if (startSearch) setStartSearch(false)
+
 		if (selectMode) exitSelectMode()
 	})
 
@@ -711,8 +911,11 @@ function LocalPlaylistContent({
 
 	useEffect(() => {
 		if (typeof id !== 'string') return
+
 		if (!playlistMetadata?.shareId || !playlistMetadata.shareRole) return
+
 		if (isOffline) return
+
 		if (!bbplayerToken) return
 		pullSharedPlaylist(
 			{ playlistId: Number(id) },
@@ -725,6 +928,7 @@ function LocalPlaylistContent({
 					) {
 						return
 					}
+
 					handledRemoteDeletionRef.current = true
 					toast.error('共享者已删除该歌单，已为你移除本地副本')
 					deletePlaylist(
@@ -758,6 +962,7 @@ function LocalPlaylistContent({
 			)
 			.limit(1),
 	)
+
 	const hasSyncFailures =
 		!!playlistMetadata?.shareId && (syncFailures?.length ?? 0) > 0
 
@@ -780,9 +985,9 @@ function LocalPlaylistContent({
 	/** Absolute screen Y of the top of the list container (from measureInWindow) */
 	const containerTopRef = useRef(0)
 	const containerHeightRef = useRef(0)
-	const listContainerRef = useRef<View>(null)
+	const listContainerRef = useRef<ViewInstance>(null)
 
-	/** Current FlashList scroll offset */
+	/** Current list scroll offset */
 	const scrollOffsetRef = useRef(0)
 
 	/** Auto-scroll interval handle */
@@ -819,9 +1024,11 @@ function LocalPlaylistContent({
 		// Insert index: use calibration so that item-0 touches the origin correctly
 		const hoverRel = absoluteY + scrollOffsetRef.current - dragOriginRef.current
 		const k = Math.floor(hoverRel / SELECT_MODE_ITEM_HEIGHT)
+
 		// Upper/lower half of item k determines whether to insert before or after
 		const inItemFrac =
 			(hoverRel - k * SELECT_MODE_ITEM_HEIGHT) / SELECT_MODE_ITEM_HEIGHT
+
 		const insertIdx = inItemFrac >= 0.5 ? k : k - 1
 		setInsertAfterIndex(
 			Math.max(-1, Math.min(insertIdx, finalPlaylistData.length - 1)),
@@ -829,6 +1036,7 @@ function LocalPlaylistContent({
 
 		// Edge auto-scroll
 		const containerRelY = absoluteY - containerTopRef.current
+
 		if (containerRelY < EDGE_ZONE) {
 			startAutoScroll('up')
 		} else if (containerRelY > containerHeightRef.current - EDGE_ZONE) {
@@ -874,6 +1082,7 @@ function LocalPlaylistContent({
 		if (!currentDragging || currentInsertAfterIndex === null) {
 			setDragging(null)
 			setInsertAfterIndex(null)
+
 			return
 		}
 
@@ -890,18 +1099,22 @@ function LocalPlaylistContent({
 				0,
 				Math.min(targetVisualIndex, finalPlaylistData.length - 1),
 			)
+
 			// 显示为 DESC 排序：index 0 = 最高 sort_key，index N-1 = 最低 sort_key
 			// 向下拖（clamped > trackIndex）：新位置夹在 [clamped] 和 [clamped+1] 之间
 			// 向上拖（clamped < trackIndex）：新位置夹在 [clamped-1] 和 [clamped] 之间
 			let prevSortKey: string | null
 			let nextSortKey: string | null
+
 			if (targetVisualIndex > trackIndex) {
 				// 向列表底部方向移动（sort_key 降低）
 				// 如果已经到了加载的末尾，且还有下一页，那么 prevSortKey 应该是下一页的第一条的 key
 				const isAtEnd = clamped === allLoadedSortKeys.length - 1
+
 				const nextPageFirstSortKey =
 					playlistData?.pages[playlistData.pages.length - 1]
 						?.nextPageFirstSortKey
+
 				prevSortKey =
 					allLoadedSortKeys[clamped + 1] ??
 					(isAtEnd && hasNextPagePlaylistData ? nextPageFirstSortKey : null) ??
@@ -912,6 +1125,7 @@ function LocalPlaylistContent({
 				prevSortKey = allLoadedSortKeys[clamped] ?? null
 				nextSortKey = allLoadedSortKeys[clamped - 1] ?? null
 			}
+
 			reorderTrack({
 				playlistId: Number(id),
 				trackId,
@@ -923,6 +1137,13 @@ function LocalPlaylistContent({
 		setDragging(null)
 		setInsertAfterIndex(null)
 	}
+
+	const canDragReorder =
+		selectMode &&
+		playlistMetadata.type === 'local' &&
+		!startSearch &&
+		!isSorted &&
+		!isSharedSubscriber
 
 	const ghostAnimatedStyle = useAnimatedStyle(() => ({
 		transform: [{ translateY: ghostY.value }],
@@ -942,11 +1163,31 @@ function LocalPlaylistContent({
 			onPress: () => setPlayerPreferenceVisible(true),
 		})
 
+		menu.add({
+			title: '排序方式',
+			image: SORT_ICON,
+			subactions: PLAYLIST_SORT_OPTIONS.map((option) => ({
+				id: `sort.${getPlaylistSortId(option)}`,
+				title: getPlaylistSortLabel(option),
+				state:
+					getPlaylistSortId(option) === getPlaylistSortId(sort) ? 'on' : 'off',
+				onPress: () => setSort(option),
+			})),
+		})
+
 		if (isLocal && !isSharedSubscriber) {
 			menu.add({
-				title: '排序',
-				image: SORT_ICON,
-				onPress: enterSelectMode,
+				title: '手动调整顺序',
+				image: REORDER_ICON,
+				onPress: () => {
+					// 拖拽调整的是自定义顺序，需要先切回去才能看到真实位置
+					if (isSorted) {
+						setSort(DEFAULT_PLAYLIST_SORT)
+						toast.info('已切换回自定义顺序')
+					}
+
+					enterSelectMode()
+				},
 			})
 		}
 
@@ -1055,6 +1296,37 @@ function LocalPlaylistContent({
 		})
 	}
 
+	const playlistHeader = (
+		<PlaylistHeader
+			coverRef={coverRef}
+			playlist={playlistMetadata}
+			totalDuration={playlistMetadata.totalDuration}
+			onClickPlayAll={playAll}
+			resumeCard={resumeCard}
+			onClickResume={handleResume}
+			onClickSync={handleSync}
+			onClickCopyToLocalPlaylist={() =>
+				openModal('DuplicateLocalPlaylist', {
+					sourcePlaylistId: Number(id),
+					rawName: playlistMetadata.title,
+				})
+			}
+			onPressAuthor={(author) =>
+				author.remoteId &&
+				router.navigate({
+					pathname: '/playlist/remote/uploader/[mid]',
+					params: { mid: author.remoteId },
+				})
+			}
+			shareMembers={shareMembers}
+			onPressShareMember={handlePressShareMember}
+			primaryButtonColor={primaryButtonColor}
+			primaryButtonTextColor={primaryButtonTextColor}
+			secondaryButtonContainerColor={secondaryButtonContainerColor}
+			secondaryButtonIconColor={secondaryButtonIconColor}
+		/>
+	)
+
 	return (
 		<View style={[styles.container, { backgroundColor }]}>
 			<PlaylistPlayerPreferenceDialog
@@ -1078,17 +1350,20 @@ function LocalPlaylistContent({
 				{selectMode ? (
 					<>
 						<Appbar.Action
+							testID='local-playlist-select-all'
 							icon='select-all'
 							disabled={isResolvingSelection}
 							onPress={() => void selectAllTracks()}
 						/>
 						<Appbar.Action
+							testID='local-playlist-invert-selection'
 							icon='select-compare'
 							disabled={isResolvingSelection}
 							onPress={() => void invertSelectedTracks()}
 						/>
 						{playlistMetadata.type === 'local' && (
 							<Appbar.Action
+								testID='local-playlist-delete-selected'
 								icon='trash-can'
 								onPress={() =>
 									alert(
@@ -1104,6 +1379,7 @@ function LocalPlaylistContent({
 							/>
 						)}
 						<Appbar.Action
+							testID='local-playlist-batch-add'
 							icon='playlist-plus'
 							disabled={isResolvingSelection}
 							onPress={() => void openBatchAddTracksModal()}
@@ -1113,6 +1389,7 @@ function LocalPlaylistContent({
 					<>
 						{playlistMetadata.shareId && hasSyncFailures && (
 							<Appbar.Action
+								testID='local-playlist-sync-failures'
 								icon='alert-circle'
 								color={colors.error}
 								onPress={presentSyncFailuresSheet}
@@ -1126,11 +1403,16 @@ function LocalPlaylistContent({
 							/>
 						)}
 						<Appbar.Action
+							testID='local-playlist-search'
 							icon={startSearch ? 'close' : 'magnify'}
 							onPress={() => setStartSearch((prev) => !prev)}
 						/>
 						<MenuView {...menuActions}>
-							<Appbar.Action icon='dots-vertical' />
+							<Appbar.Action
+								icon='dots-vertical'
+								testID='local-playlist-menu'
+								accessibilityLabel='播放列表操作'
+							/>
 						</MenuView>
 					</>
 				)}
@@ -1147,146 +1429,108 @@ function LocalPlaylistContent({
 				/>
 			</Animated.View>
 
-			<View
-				ref={listContainerRef}
-				style={{ flex: 1 }}
-				onLayout={() => {
-					listContainerRef.current?.measureInWindow((_x, y, _w, h) => {
-						containerTopRef.current = y
-						containerHeightRef.current = h
-					})
-				}}
-			>
-				<LocalTrackList
-					listRef={listRef}
-					isStale={searchQuery !== deferredQuery}
-					tracks={finalPlaylistData ?? []}
-					playlist={playlistMetadata}
-					handleTrackPress={handleTrackPress}
-					trackMenuItems={trackMenuItems}
-					selection={selection}
-					isOffline={isOffline}
-					isSearching={startSearch}
-					playableOfflineKeys={playableOfflineKeys}
-					onEndReached={
-						hasNextPagePlaylistData &&
-						!startSearch &&
-						!isFetchingNextPagePlaylistData
-							? () => fetchNextPagePlaylistData()
-							: undefined
-					}
-					onDragStart={
-						selectMode &&
-						playlistMetadata.type === 'local' &&
-						!startSearch &&
-						!isSharedSubscriber
-							? handleDragStart
-							: undefined
-					}
-					onDragUpdate={
-						selectMode &&
-						playlistMetadata.type === 'local' &&
-						!startSearch &&
-						!isSharedSubscriber
-							? handleDragUpdate
-							: undefined
-					}
-					onDragEnd={
-						selectMode &&
-						playlistMetadata.type === 'local' &&
-						!startSearch &&
-						!isSharedSubscriber
-							? handleDragEnd
-							: undefined
-					}
-					insertAfterIndex={dragging !== null ? insertAfterIndex : null}
-					onViewableItemsChanged={handleViewableItemsChanged}
-					viewabilityConfig={{ itemVisiblePercentThreshold: 50 }}
-					onScroll={(e) => {
-						scrollOffsetRef.current = e.nativeEvent.contentOffset.y
-					}}
-					ListHeaderComponent={
-						<>
-							<PlaylistHeader
-								coverRef={coverRef}
-								playlist={playlistMetadata}
-								totalDuration={playlistMetadata.totalDuration}
-								onClickPlayAll={playAll}
-								onClickSync={handleSync}
-								onClickCopyToLocalPlaylist={() =>
-									openModal('DuplicateLocalPlaylist', {
-										sourcePlaylistId: Number(id),
-										rawName: playlistMetadata.title,
-									})
-								}
-								onPressAuthor={(author) =>
-									author.remoteId &&
-									router.navigate({
-										pathname: '/playlist/remote/uploader/[mid]',
-										params: { mid: author.remoteId },
-									})
-								}
-								shareMembers={shareMembers}
-								onPressShareMember={handlePressShareMember}
-								primaryButtonColor={primaryButtonColor}
-								primaryButtonTextColor={primaryButtonTextColor}
-								secondaryButtonContainerColor={secondaryButtonContainerColor}
-								secondaryButtonIconColor={secondaryButtonIconColor}
-							/>
-							{isSharedLoggedOut && (
-								<View
-									style={[
-										styles.syncPausedNotice,
-										{ backgroundColor: colors.surfaceVariant },
-									]}
-								>
-									<Text
-										variant='bodyMedium'
-										style={{ color: colors.onSurfaceVariant }}
-									>
-										登录 BBPlayer
-										账号后才能使用共享同步功能。当前修改会保存在本地，并在下次登录后继续同步。
-									</Text>
+			<PlaylistDetailLayout header={playlistHeader}>
+				{(listHeader) => (
+					<View
+						ref={listContainerRef}
+						style={{ flex: 1 }}
+						onLayout={() => {
+							listContainerRef.current?.measureInWindow((_x, y, _w, h) => {
+								containerTopRef.current = y
+								containerHeightRef.current = h
+							})
+						}}
+					>
+						<LocalTrackList
+							listRef={listRef}
+							isStale={searchQuery !== deferredQuery || isSortedPending}
+							tracks={finalPlaylistData ?? []}
+							playlist={playlistMetadata}
+							handleTrackPress={handleTrackPress}
+							trackMenuItems={trackMenuItems}
+							selection={selection}
+							isOffline={isOffline}
+							isSearching={startSearch}
+							playableOfflineKeys={playableOfflineKeys}
+							onEndReached={
+								hasNextPagePlaylistData &&
+								!startSearch &&
+								!isSortedReady &&
+								!isFetchingNextPagePlaylistData
+									? () => fetchNextPagePlaylistData()
+									: undefined
+							}
+							onDragStart={canDragReorder ? handleDragStart : undefined}
+							onDragUpdate={canDragReorder ? handleDragUpdate : undefined}
+							onDragEnd={canDragReorder ? handleDragEnd : undefined}
+							insertAfterIndex={dragging !== null ? insertAfterIndex : null}
+							onViewableItemsChanged={handleViewableItemsChanged}
+							viewabilityConfig={{ itemVisiblePercentThreshold: 50 }}
+							onScroll={(e) => {
+								scrollOffsetRef.current = e.nativeEvent.contentOffset.y
+							}}
+							ListHeaderComponent={
+								<>
+									{listHeader}
+									{isSharedLoggedOut && (
+										<View
+											style={[
+												styles.syncPausedNotice,
+												{ backgroundColor: colors.surfaceVariant },
+											]}
+										>
+											<Text
+												variant='bodyMedium'
+												style={{ color: colors.onSurfaceVariant }}
+											>
+												登录 BBPlayer
+												账号后才能使用共享同步功能。当前修改会保存在本地，并在下次登录后继续同步。
+											</Text>
+										</View>
+									)}
+								</>
+							}
+						/>
+						{isCurrentTrackInPlaylist &&
+							!startSearch &&
+							!isCurrentTrackVisible && (
+								<View style={styles.locateCurrentTrackButton}>
+									<IconButton
+										icon='crosshairs-gps'
+										mode='contained'
+										size={32}
+										loading={isLocatingCurrentTrack}
+										onPress={locateCurrentTrack}
+										accessibilityLabel='定位到正在播放的歌曲'
+										testID='local-playlist-scroll-to-current'
+									/>
 								</View>
 							)}
-						</>
-					}
-				/>
-				{isCurrentTrackInPlaylist && !startSearch && !isCurrentTrackVisible && (
-					<View style={styles.locateCurrentTrackButton}>
-						<IconButton
-							icon='crosshairs-gps'
-							mode='contained'
-							size={32}
-							loading={isLocatingCurrentTrack}
-							onPress={locateCurrentTrack}
-							accessibilityLabel='定位到正在播放的歌曲'
-							testID='local-playlist-scroll-to-current'
-						/>
+
+						{dragging !== null && draggedTrack && (
+							<Animated.View
+								pointerEvents='none'
+								style={[styles.ghostContainer, ghostAnimatedStyle]}
+							>
+								<View style={styles.ghostInner}>
+									<TrackListItem
+										index={dragging.trackIndex}
+										data={draggedTrack}
+										playlist={playlistMetadata}
+										selectMode={true}
+										isSelected={false}
+										toggleSelected={() => void 0}
+										enterSelectMode={() => void 0}
+										onTrackPress={() => void 0}
+										onMenuPress={() => void 0}
+										onDragStart={() => void 0}
+									/>
+								</View>
+							</Animated.View>
+						)}
 					</View>
 				)}
-
-				{dragging !== null && draggedTrack && (
-					<Animated.View
-						pointerEvents='none'
-						style={[styles.ghostContainer, ghostAnimatedStyle]}
-					>
-						<View style={styles.ghostInner}>
-							<TrackListItem
-								index={dragging.trackIndex}
-								data={draggedTrack}
-								playlist={playlistMetadata}
-								selectMode={true}
-								isSelected={false}
-								toggleSelected={() => void 0}
-								enterSelectMode={() => void 0}
-								onTrackPress={() => void 0}
-								onMenuPress={() => void 0}
-							/>
-						</View>
-					</Animated.View>
-				)}
-			</View>
+			</PlaylistDetailLayout>
 
 			{membersSheetMounted && (
 				<SharedPlaylistMembersSheet

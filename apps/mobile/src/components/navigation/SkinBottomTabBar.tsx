@@ -1,32 +1,53 @@
-import type { BottomTabBarProps } from '@bottom-tabs/react-navigation'
 import { Image as ExpoImage } from 'expo-image'
-import { CommonActions } from 'expo-router/react-navigation'
-import { memo } from 'react'
+import { usePathname, useRouter } from 'expo-router'
+import { useState } from 'react'
+import type { ImageSourcePropType } from 'react-native'
 import { Image, Pressable, StyleSheet, View } from 'react-native'
-import { Text } from 'react-native-paper'
+import { Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-interface SkinBottomTabBarProps extends BottomTabBarProps {
+interface SkinBottomTabBarProps {
 	activeColor: string
 	background: string
 	fallbackBackgroundColor: string
 	inactiveColor: string
-	themedIconRoutes: string[]
+	tabs: {
+		name: 'index' | 'library/[tab]' | 'dynamic' | 'my'
+		label: string
+		testID: string
+		icon?: { default: string | null; selected: string | null }
+		fallback: ImageSourcePropType
+		badge?: boolean
+	}[]
 }
 
 const TAB_BAR_HEIGHT = 64
 
-const SkinBottomTabBar = memo(function SkinBottomTabBar({
+export default function SkinBottomTabBar({
 	activeColor,
 	background,
-	descriptors,
 	fallbackBackgroundColor,
 	inactiveColor,
-	navigation,
-	state,
-	themedIconRoutes,
+	tabs,
 }: SkinBottomTabBarProps) {
 	const insets = useSafeAreaInsets()
+	const { colors } = useTheme()
+	const pathname = usePathname()
+	const router = useRouter()
+
+	const [libraryPath, setLibraryPath] =
+		useState<`/library/${string}`>('/library/0')
+
+	if (pathname.startsWith('/library/') && pathname !== libraryPath) {
+		setLibraryPath(`/library/${pathname.slice('/library/'.length)}`)
+	}
+
+	const destinations = {
+		index: '/',
+		'library/[tab]': libraryPath,
+		dynamic: '/dynamic',
+		my: '/my',
+	} as const
 
 	return (
 		<View
@@ -45,103 +66,56 @@ const SkinBottomTabBar = memo(function SkinBottomTabBar({
 				cachePolicy='memory-disk'
 				style={StyleSheet.absoluteFill}
 			/>
-			<View style={styles.tabRow}>
-				{state.routes.map(
-					(route: (typeof state.routes)[number], index: number) => {
-						const descriptor = descriptors[route.key]
-						if (!descriptor || descriptor.options.tabBarItemHidden) return null
+			<View
+				style={styles.tabRow}
+				accessibilityRole='tablist'
+			>
+				{tabs.map((tab) => {
+					const destination = destinations[tab.name]
 
-						const options = descriptor.options
-						const focused = state.index === index
-						const color = focused ? activeColor : inactiveColor
-						const icon = options.tabBarIcon?.({ focused })
-						const label = options.tabBarLabel ?? options.title ?? route.name
-						const isThemedIcon = themedIconRoutes.includes(route.name)
+					const focused =
+						tab.name === 'library/[tab]'
+							? pathname.startsWith('/library')
+							: pathname === destination
 
-						const onPress = () => {
-							const event = navigation.emit({
-								type: 'tabPress',
-								target: route.key,
-								canPreventDefault: true,
-							})
-							if (
-								!focused &&
-								!event.defaultPrevented &&
-								!options.preventsDefault
-							) {
-								navigation.dispatch({
-									...CommonActions.navigate(route),
-									target: state.key,
-								})
-							}
-						}
+					const color = focused ? activeColor : inactiveColor
+					const image = focused ? tab.icon?.selected : tab.icon?.default
 
-						return (
-							<Pressable
-								key={route.key}
-								testID={options.tabBarButtonTestID}
-								accessibilityRole='tab'
-								accessibilityLabel={label}
-								accessibilityState={{ selected: focused }}
-								onPress={onPress}
-								onLongPress={() =>
-									navigation.emit({
-										type: 'tabLongPress',
-										target: route.key,
-									})
-								}
-								style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+					return (
+						<Pressable
+							key={tab.name}
+							testID={tab.testID}
+							onPress={() => router.navigate(destination)}
+							accessibilityRole='tab'
+							accessibilityState={{ selected: focused }}
+							accessibilityLabel={tab.label}
+							style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+						>
+							<View style={styles.iconContainer}>
+								<Image
+									source={image ? { uri: image } : tab.fallback}
+									resizeMode='contain'
+									style={[styles.icon, !image && { tintColor: color }]}
+								/>
+								{tab.badge && (
+									<View
+										style={[styles.badge, { backgroundColor: colors.error }]}
+									/>
+								)}
+							</View>
+							<Text
+								numberOfLines={1}
+								style={[styles.label, { color }]}
 							>
-								<View style={styles.iconContainer}>
-									{icon && !(typeof icon === 'object' && 'sfSymbol' in icon) ? (
-										<Image
-											source={icon}
-											resizeMode='contain'
-											style={[
-												styles.icon,
-												!isThemedIcon && { tintColor: color },
-											]}
-										/>
-									) : null}
-									{options.tabBarBadge !== undefined ? (
-										<View
-											style={[
-												styles.badge,
-												{
-													backgroundColor:
-														options.tabBarBadgeBackgroundColor ?? color,
-												},
-											]}
-										>
-											{options.tabBarBadge.trim() ? (
-												<Text
-													style={[
-														styles.badgeText,
-														{
-															color: options.tabBarBadgeTextColor ?? '#FFFFFF',
-														},
-													]}
-												>
-													{options.tabBarBadge}
-												</Text>
-											) : null}
-										</View>
-									) : null}
-								</View>
-								<Text
-									numberOfLines={1}
-									style={[styles.label, { color }]}
-								>
-									{label}
-								</Text>
-							</Pressable>
-						)
-					},
-				)}
+								{tab.label}
+							</Text>
+						</Pressable>
+					)
+				})}
 			</View>
 		</View>
 	)
-})
+}
 
 const styles = StyleSheet.create({
 	container: {
@@ -187,11 +161,4 @@ const styles = StyleSheet.create({
 		justifyContent: 'center',
 		paddingHorizontal: 2,
 	},
-	badgeText: {
-		fontSize: 8,
-		fontWeight: '700',
-		lineHeight: 9,
-	},
 })
-
-export default SkinBottomTabBar

@@ -17,6 +17,7 @@ import {
 
 function formatMs(value: number | null): string {
 	if (value === null) return '—'
+
 	return value < 1000
 		? `${Math.round(value)}ms`
 		: `${(value / 1000).toFixed(2)}s`
@@ -32,6 +33,7 @@ function MetricRow({
 	description?: string
 }) {
 	const theme = useTheme()
+
 	return (
 		<View style={styles.metricRow}>
 			<View style={styles.metricLabel}>
@@ -60,9 +62,11 @@ export default function PerformanceScreen() {
 	const theme = useTheme()
 	const router = useRouter()
 	const [metrics, setMetrics] = useState<StartupMetrics>(getMetrics)
+
 	const [startupProfilingEnabled, setStartupProfilingEnabledState] = useState(
 		isStartupProfilingEnabled,
 	)
+
 	const [shakeProfilingEnabled, setShakeProfilingEnabledState] = useState(
 		isShakeProfilingEnabled,
 	)
@@ -176,6 +180,12 @@ export default function PerformanceScreen() {
 					label='可交互时间 (TTI)'
 					value={metrics.timeToInteractive}
 					description='markLoaded → markInteractive'
+				/>
+				<Divider />
+				<MetricRow
+					label='启动图消失'
+					value={metrics.splashHiddenTime}
+					description='markLoaded → 启动图淡出完成（仅冷启动）'
 				/>
 
 				{metrics.profilerTracePath ? (

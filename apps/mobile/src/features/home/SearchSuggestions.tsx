@@ -1,3 +1,4 @@
+import { useValue } from '@legendapp/state/react'
 import { useCallback, useEffect, useMemo } from 'react'
 import {
 	FlatList,
@@ -23,7 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnUI } from 'react-native-worklets'
 
 import { useSearchSuggestions } from '@/hooks/queries/bilibili/search'
-import { useBottomTabBarHeight } from '@/hooks/router/useBottomTabBarHeight'
+import { nowPlayingBarStore$ } from '@/hooks/stores/nowPlayingBarStore'
 import type { BilibiliSearchSuggestionItem } from '@/types/apis/bilibili'
 
 export interface SearchSuggestionsProps {
@@ -53,6 +54,7 @@ function parseEmTags(text: string | undefined) {
 	const segments: { text: string; emphasized: boolean }[] = []
 	let lastIndex = 0
 	let match: RegExpExecArray | null
+
 	while ((match = regex.exec(s)) !== null) {
 		if (match.index > lastIndex) {
 			segments.push({
@@ -60,13 +62,17 @@ function parseEmTags(text: string | undefined) {
 				emphasized: false,
 			})
 		}
+
 		segments.push({ text: match[1], emphasized: true })
 		lastIndex = regex.lastIndex
 	}
+
 	if (lastIndex < s.length) {
 		segments.push({ text: s.slice(lastIndex), emphasized: false })
 	}
+
 	if (segments.length === 0) return [{ text: s, emphasized: false }]
+
 	return segments
 }
 
@@ -90,6 +96,7 @@ export default function SearchSuggestions({
 	const windowWidth = dimensions.width
 	const insets = useSafeAreaInsets()
 	const { data: items } = useSearchSuggestions(query)
+
 	const parsedItems = useMemo(() => {
 		return (
 			items?.map((item) => ({
@@ -98,9 +105,11 @@ export default function SearchSuggestions({
 			})) ?? []
 		)
 	}, [items])
-	const tabBarHeight = useBottomTabBarHeight()
+
+	const tabBarHeight = useValue(nowPlayingBarStore$.bottomTabBarHeight)
 
 	const visibleShared = useSharedValue(0)
+
 	const position = useDerivedValue(() => {
 		const layout = measure(searchBarRef)
 		const left = layout?.pageX ?? layout?.x ?? MARGIN_HORIZONTAL
@@ -109,6 +118,7 @@ export default function SearchSuggestions({
 
 		return { left, top, width }
 	})
+
 	const tabBarHeightShared = useSharedValue(tabBarHeight)
 
 	useEffect(() => {
@@ -134,6 +144,7 @@ export default function SearchSuggestions({
 
 		const maxHeight = windowHeight * 0.4
 		const final = Math.max(0, Math.min(Math.round(raw), maxHeight))
+
 		return visibleShared.value ? final : 0
 	})
 
@@ -146,9 +157,12 @@ export default function SearchSuggestions({
 
 	const aStyle = useAnimatedStyle(() => {
 		const h = height.value
+
 		const opacity =
 			h > 0 ? interpolate(h, [0, h], [0, 1], Extrapolation.CLAMP) : 0
+
 		const translateY = interpolate(h, [0, h], [-8, 0], Extrapolation.CLAMP)
+
 		return {
 			height: h,
 			opacity,

@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native'
 import { Appbar, useTheme } from 'react-native-paper'
 
 import { MenuView } from '@/components/common/FunctionalMenu'
+import PlaylistDetailLayout from '@/components/layout/PlaylistDetailLayout'
 import { alert } from '@/components/modals/AlertModal'
 import ThemedRefreshControl, {
 	ThemedRefreshListHeader,
@@ -83,6 +84,7 @@ export default function ToViewPage() {
 	const coverRef = useImage('', {
 		onError: () => void 0,
 	})
+
 	const {
 		backgroundColor,
 		primaryButtonColor,
@@ -93,6 +95,7 @@ export default function ToViewPage() {
 
 	const { selected, selectMode, toggle, enterSelectMode, setSelected } =
 		useTrackSelection()
+
 	const selection = useMemo(
 		() => ({
 			active: selectMode,
@@ -102,6 +105,7 @@ export default function ToViewPage() {
 		}),
 		[selectMode, selected, toggle, enterSelectMode],
 	)
+
 	const openModal = useModalStore((state) => state.open)
 
 	const { listRef, handleDoubleTap } = useDoubleTapScrollToTop()
@@ -112,6 +116,7 @@ export default function ToViewPage() {
 		isError: isToViewDataError,
 		refetch,
 	} = useGetToViewVideoList()
+
 	const { mutate: deleteToViewVideo } = useDeleteToViewVideo()
 	const { mutate: clearToViewVideoList } = useClearToViewVideoList()
 
@@ -119,6 +124,7 @@ export default function ToViewPage() {
 		if (!rawToViewData) {
 			return []
 		}
+
 		return rawToViewData.list.map((item) => mapApiItemToTrack(item))
 	}, [rawToViewData])
 
@@ -128,6 +134,7 @@ export default function ToViewPage() {
 
 	const handlePlay = useCallback(async (track: BilibiliTrack) => {
 		const createIt = await syncFacade.addTrackToLocal(track)
+
 		if (createIt.isErr()) {
 			toastAndLogError(
 				'将 track 录入本地失败',
@@ -139,8 +146,10 @@ export default function ToViewPage() {
 				'将 track 录入本地失败',
 				'UI.Playlist.Remote',
 			)
+
 			return
 		}
+
 		void addToQueue({
 			tracks: [createIt.value],
 			playNow: true,
@@ -153,18 +162,22 @@ export default function ToViewPage() {
 	const handlePlayAll = useCallback(async () => {
 		if (!tracksData || tracksData.length === 0) {
 			toast.error('没有可播放的歌曲')
+
 			return
 		}
 
 		const persistResult = await syncFacade.addTracksToLocal(tracksData)
+
 		if (persistResult.isErr()) {
 			toastAndLogError(
 				'播放全部失败，歌曲入库时发生错误',
 				persistResult.error,
 				'ToView.PlayAll',
 			)
+
 			return
 		}
+
 		await addToQueue({
 			tracks: persistResult.value,
 			playNow: true,
@@ -232,10 +245,12 @@ export default function ToViewPage() {
 				{selectMode ? (
 					<>
 						<Appbar.Action
+							testID='remote-playlist-select-all'
 							icon='select-all'
 							onPress={() => setSelected(new Set(tracksData.map((t) => t.id)))}
 						/>
 						<Appbar.Action
+							testID='remote-playlist-invert-selection'
 							icon='select-compare'
 							onPress={() =>
 								setSelected(
@@ -248,12 +263,15 @@ export default function ToViewPage() {
 							}
 						/>
 						<Appbar.Action
+							testID='remote-playlist-batch-add'
 							icon='playlist-plus'
 							onPress={() => {
 								const trackMap = new Map(tracksData.map((t) => [t.id, t]))
 								const payloads = []
+
 								for (const id of selected) {
 									const track = trackMap.get(id)
+
 									if (track) {
 										payloads.push({
 											track: track as Track,
@@ -261,6 +279,7 @@ export default function ToViewPage() {
 										})
 									}
 								}
+
 								openModal('BatchAddTracksToLocalPlaylist', {
 									payloads,
 								})
@@ -275,57 +294,60 @@ export default function ToViewPage() {
 				</MenuView>
 			</Appbar.Header>
 
-			<View style={styles.listContainer}>
-				<TrackList
-					listRef={listRef}
-					tracks={tracksData}
-					playTrack={handlePlay}
-					trackMenuItems={trackMenuItems}
-					selection={selection}
-					ListHeaderComponent={
-						<ThemedRefreshListHeader refreshing={refreshing}>
-							<PlaylistHeader
-								cover={coverRef ?? undefined}
-								title={'稍后再看'}
-								subtitles={`有\u2009${tracksData.length}\u2009首待播放的歌曲`}
-								description={undefined}
-								onClickMainButton={handlePlayAll}
-								mainButtonIcon={'play'}
-								linkedPlaylistId={undefined}
-								mainButtonText='播放全部'
-								id={'稍后再看'}
-								primaryButtonColor={primaryButtonColor}
-								primaryButtonTextColor={primaryButtonTextColor}
-								secondaryButtonContainerColor={secondaryButtonContainerColor}
-								secondaryButtonIconColor={secondaryButtonIconColor}
+			<PlaylistDetailLayout
+				header={
+					<PlaylistHeader
+						cover={coverRef ?? undefined}
+						title={'稍后再看'}
+						subtitles={`有\u2009${tracksData.length}\u2009首待播放的歌曲`}
+						description={undefined}
+						onClickMainButton={handlePlayAll}
+						mainButtonIcon={'play'}
+						linkedPlaylistId={undefined}
+						mainButtonText='播放全部'
+						id={'稍后再看'}
+						primaryButtonColor={primaryButtonColor}
+						primaryButtonTextColor={primaryButtonTextColor}
+						secondaryButtonContainerColor={secondaryButtonContainerColor}
+						secondaryButtonIconColor={secondaryButtonIconColor}
+					/>
+				}
+			>
+				{(listHeader) => (
+					<TrackList
+						listRef={listRef}
+						tracks={tracksData}
+						playTrack={handlePlay}
+						trackMenuItems={trackMenuItems}
+						selection={selection}
+						ListHeaderComponent={
+							<ThemedRefreshListHeader refreshing={refreshing}>
+								{listHeader}
+							</ThemedRefreshListHeader>
+						}
+						refreshControl={
+							<ThemedRefreshControl
+								refreshing={refreshing}
+								onRefresh={async () => {
+									setRefreshing(true)
+									await refetch()
+									setRefreshing(false)
+								}}
+								colors={[colors.primary]}
+								progressViewOffset={50}
 							/>
-						</ThemedRefreshListHeader>
-					}
-					refreshControl={
-						<ThemedRefreshControl
-							refreshing={refreshing}
-							onRefresh={async () => {
-								setRefreshing(true)
-								await refetch()
-								setRefreshing(false)
-							}}
-							colors={[colors.primary]}
-							progressViewOffset={50}
-						/>
-					}
-					// oxlint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- renderToViewItem 需要一个特化属性 progress，就用 any hack 一下
-					renderCustomItem={renderToViewItem as any}
-				/>
-			</View>
+						}
+						// oxlint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- renderToViewItem 需要一个特化属性 progress，就用 any hack 一下
+						renderCustomItem={renderToViewItem as any}
+					/>
+				)}
+			</PlaylistDetailLayout>
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
 	container: {
-		flex: 1,
-	},
-	listContainer: {
 		flex: 1,
 	},
 })

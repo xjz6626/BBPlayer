@@ -126,8 +126,13 @@ export const skinAssetDeclarationSchema = arkType({
 // ============================================================
 
 export type SkinAssetDeclaration = typeof skinAssetDeclarationSchema.infer
+
 export type SkinCardAsset = typeof cardAssetSchema.infer
+
 export type SkinAsset = typeof skinAssetSchema.infer
+
 export type SkinPlayIconAsset = typeof playIconAssetSchema.infer
+
 export type SkinThumbUpAsset = typeof thumbUpAssetSchema.infer
+
 export type SkinLoadingAsset = typeof loadingAssetSchema.infer

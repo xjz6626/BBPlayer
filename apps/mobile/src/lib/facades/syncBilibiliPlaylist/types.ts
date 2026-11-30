@@ -42,12 +42,10 @@ export interface ExpandedTrackData {
 }
 
 /** 结构化的日志接口，便于阶段函数与真实 logger 解耦、也便于测试 */
-export interface SyncLogger {
-	debug: (...args: unknown[]) => void
-	info: (...args: unknown[]) => void
-	warning: (...args: unknown[]) => void
-	error: (...args: unknown[]) => void
-}
+export type SyncLogger = Pick<
+	import('@/utils/log').StructuredLogger,
+	'debug' | 'info' | 'warning' | 'error'
+>
 
 export type FavoriteListInfo = NonNullable<BilibiliFavoriteListContents['info']>
 
@@ -112,7 +110,10 @@ export interface FavoriteMainInfo {
 /** 收藏夹同步只依赖 bilibili api 的这三个方法 */
 export type FavoriteRemoteApi = Pick<
 	typeof BilibiliApiService,
-	'getFavoriteListAllContents' | 'getFavoriteListContents' | 'getPageList'
+	| 'getFavoriteListAllContents'
+	| 'getFavoriteListContents'
+	| 'getPageList'
+	| 'withTrace'
 >
 
 /** 收藏夹同步各阶段函数共享的依赖集合 */
@@ -126,5 +127,4 @@ export interface FavoriteSyncDeps {
 	onProgress?: ProgressFn
 	/** 远端索引里存在、但详情接口查不到的隐藏稿件 */
 	onHiddenVideos?: (bvids: string[]) => void
-	onSynced?: (trackCount: number) => void
 }

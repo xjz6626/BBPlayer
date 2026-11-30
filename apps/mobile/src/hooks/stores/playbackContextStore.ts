@@ -1,7 +1,7 @@
 import { Orpheus, ResumeStrategy } from '@bbplayer/orpheus'
 import { observable } from '@legendapp/state'
 import { syncObservable } from '@legendapp/state/sync'
-import { AppState, Platform } from 'react-native'
+import { AppState } from 'react-native'
 
 import useAppStore from '@/hooks/stores/useAppStore'
 import {
@@ -43,6 +43,7 @@ export function createPlaybackContext(mode: PlayerMode): PlaybackContext {
 	const sessionId =
 		globalThis.crypto?.randomUUID?.() ??
 		`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+
 	return { sessionId, mode }
 }
 
@@ -58,7 +59,6 @@ export function setPlaybackContext(context: PlaybackContext | null) {
  * 避免在初始化或恢复上下文时重复应用断点。
  */
 export function applyResumeStrategy(mode?: PlayerMode | null) {
-	if (Platform.OS !== 'android') return
 	Orpheus.playbackResumeStrategy =
 		mode === 'podcast' ? ResumeStrategy.PODCAST : ResumeStrategy.NONE
 }
@@ -66,9 +66,10 @@ export function applyResumeStrategy(mode?: PlayerMode | null) {
 /** An unready native service rejects getQueue rather than reporting an empty queue. */
 export async function reconcilePlaybackContext() {
 	assertPlaybackContextAvailable()
-	const tracks = await Orpheus.getQueue()
+	const queueSize = await Orpheus.getQueueSize()
 	assertPlaybackContextAvailable()
-	if (!tracks.length) setPlaybackContext(null)
+
+	if (queueSize === 0) setPlaybackContext(null)
 	else if (!playbackContextStore$.context.peek()) {
 		setPlaybackContext(
 			createPlaybackContext(useAppStore.getState().settings.defaultPlayerMode),
@@ -84,12 +85,14 @@ export function syncPlaybackContext() {
 export function initPlaybackContextStore() {
 	if (initialized) return
 	initialized = true
+
 	const sync = () => {
 		if (restoringBackup) return
 		void syncPlaybackContext().catch((error: unknown) => {
-			log.warning('同步当前播放上下文失败', { error })
+			log.warning('playback.context.sync_failed', {}, error)
 		})
 	}
+
 	Orpheus.addListener('onQueueChanged', sync)
 	AppState.addEventListener('change', (state) => {
 		if (state === 'active') sync()
@@ -102,6 +105,7 @@ export function restorePlaybackContextState(encoded?: string) {
 	const restored = encoded
 		? parsePlaybackContextState(JSON.parse(encoded))
 		: parsePlaybackContextState(null)
+
 	restoringBackup = true
 	playbackContextStore$.set(restored)
 }

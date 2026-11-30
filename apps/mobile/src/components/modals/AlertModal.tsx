@@ -33,37 +33,47 @@ export default function AlertModal({
 
 	const renderButton = (button: AlertButton | undefined, index: number) => {
 		if (!button) return null
+
 		switch (index) {
 			case 0: {
 				return (
 					<Button
 						key={index}
 						onPress={button.onPress ?? (() => close('Alert'))}
+						testID='alert-cancel'
 						mode='text'
 					>
 						{button.text}
 					</Button>
 				)
 			}
+
 			case 1: {
 				const handlePress = () => {
 					if (button.closeOnPress === false) {
 						button.onPress?.()
+
 						return
 					}
+
 					close('Alert')
+
 					if (button.afterModalHostClosed === false) {
 						button.onPress?.()
+
 						return
 					}
+
 					useModalStore.getState().doAfterModalHostClosed(() => {
 						button.onPress?.()
 					})
 				}
+
 				return (
 					<Button
 						key={index}
 						onPress={handlePress}
+						testID='alert-confirm'
 						mode='text'
 					>
 						{button.text}
@@ -75,7 +85,7 @@ export default function AlertModal({
 
 	return (
 		<>
-			<Dialog.Title>{title}</Dialog.Title>
+			<Dialog.Title testID='alert-title'>{title}</Dialog.Title>
 			<Dialog.Content>
 				{typeof message === 'string' || typeof message === 'number' ? (
 					<Text variant='bodyMedium'>{message}</Text>

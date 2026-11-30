@@ -1,7 +1,7 @@
 import { Galeria } from '@nandorojo/galeria'
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
-import { memo, useMemo, useState } from 'react'
+import { memo, useState } from 'react'
 import { StyleSheet, TouchableOpacity, View } from 'react-native'
 import SquircleView from 'react-native-fast-squircle'
 import { Text, useTheme } from 'react-native-paper'
@@ -9,8 +9,8 @@ import { Text, useTheme } from 'react-native-paper'
 import IconButton from '@/components/common/IconButton'
 import SkinThumbUpBurst from '@/components/theme/SkinThumbUpBurst'
 import { useLikeComment } from '@/hooks/mutations/bilibili/comments'
+import useActiveSkin from '@/hooks/theme/useActiveSkin'
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
-import type { AppSkin } from '@/lib/theme/types'
 import type {
 	BilibiliCommentEmote,
 	BilibiliCommentItem,
@@ -22,7 +22,6 @@ interface CommentItemProps {
 	item: BilibiliCommentItem
 	onReplyPress?: (item: BilibiliCommentItem) => void
 	bvid: string
-	skin: AppSkin | null
 }
 
 type MessageSegment =
@@ -39,6 +38,7 @@ const parseMessageSegments = (
 	const emoteKeys = Object.keys(emotes ?? {}).sort(
 		(a, b) => b.length - a.length,
 	)
+
 	if (emoteKeys.length === 0) {
 		return [{ type: 'text', key: 'text-0', text: message }]
 	}
@@ -51,6 +51,7 @@ const parseMessageSegments = (
 	for (const match of message.matchAll(pattern)) {
 		const rawText = match[0]
 		const start = match.index ?? 0
+
 		if (start > cursor) {
 			segments.push({
 				type: 'text',
@@ -58,7 +59,9 @@ const parseMessageSegments = (
 				text: message.slice(cursor, start),
 			})
 		}
+
 		const emote = emotes?.[rawText]
+
 		if (emote?.url) {
 			segments.push({
 				type: 'emote',
@@ -69,6 +72,7 @@ const parseMessageSegments = (
 		} else {
 			segments.push({ type: 'text', key: `text-${index++}`, text: rawText })
 		}
+
 		cursor = start + rawText.length
 	}
 
@@ -94,10 +98,7 @@ const CommentMessage = memo(function CommentMessage({
 	emotes?: Record<string, BilibiliCommentEmote>
 	color: string
 }) {
-	const segments = useMemo(
-		() => parseMessageSegments(message, emotes),
-		[emotes, message],
-	)
+	const segments = parseMessageSegments(message, emotes)
 
 	return (
 		<View style={styles.messageContainer}>
@@ -115,6 +116,7 @@ const CommentMessage = memo(function CommentMessage({
 				}
 
 				const size = segment.emote.meta?.size === 2 ? 48 : 24
+
 				return (
 					<Image
 						key={segment.key}
@@ -131,17 +133,22 @@ const CommentMessage = memo(function CommentMessage({
 	)
 })
 
-export function CommentItem({
-	item,
-	onReplyPress,
-	bvid,
-	skin,
-}: CommentItemProps) {
+export function CommentItem({ item, onReplyPress, bvid }: CommentItemProps) {
 	const theme = useTheme()
 	const [liked, setLiked] = useState(item.action === 1)
 	const [likeCount, setLikeCount] = useState(item.like || 0)
 	const [thumbUpBurstSignal, setThumbUpBurstSignal] = useState(0)
+	// 列表开启了 recycleItems，组件会被复用给别的评论，换评论时重置点赞状态。
+	const [rpid, setRpid] = useState(item.rpid)
+
+	if (rpid !== item.rpid) {
+		setRpid(item.rpid)
+		setLiked(item.action === 1)
+		setLikeCount(item.like || 0)
+	}
+
 	const router = useRouter()
+	const skin = useActiveSkin()
 	const darkMode = useResolvedColorScheme() === 'dark'
 
 	const { mutateAsync: likeComment } = useLikeComment()
@@ -150,12 +157,14 @@ export function CommentItem({
 		setLiked(!liked)
 		setLikeCount(liked ? likeCount - 1 : likeCount + 1)
 		const newAction = liked ? 0 : 1
+
 		try {
 			await likeComment({
 				bvid,
 				rpid: item.rpid,
 				newAction: newAction,
 			})
+
 			if (newAction === 1) {
 				setThumbUpBurstSignal((signal) => signal + 1)
 			}
@@ -163,6 +172,7 @@ export function CommentItem({
 			toastAndLogError('点赞失败', e, 'Comments.CommentItem')
 			setLiked(liked)
 			setLikeCount(likeCount)
+
 			return
 		}
 	}
@@ -184,6 +194,7 @@ export function CommentItem({
 				<View style={styles.contentContainer}>
 					<View style={styles.header}>
 						<Text
+							testID='comment-user'
 							style={[styles.username, { color: theme.colors.secondary }]}
 							numberOfLines={1}
 							onPress={onClickUser}
@@ -235,6 +246,7 @@ export function CommentItem({
 
 					<View style={styles.actions}>
 						<TouchableOpacity
+							testID='comment-like'
 							style={styles.actionButton}
 							onPress={handleLike}
 						>
@@ -257,6 +269,7 @@ export function CommentItem({
 
 						{item.rcount > 0 && (
 							<TouchableOpacity
+								testID='comment-reply'
 								style={styles.actionButton}
 								onPress={() => onReplyPress?.(item)}
 							>
@@ -274,7 +287,10 @@ export function CommentItem({
 					</View>
 
 					{item.replies && item.replies.length > 0 && (
-						<TouchableOpacity onPress={() => onReplyPress?.(item)}>
+						<TouchableOpacity
+							testID='comment-view-replies'
+							onPress={() => onReplyPress?.(item)}
+						>
 							<SquircleView
 								style={[
 									styles.repliesPreview,

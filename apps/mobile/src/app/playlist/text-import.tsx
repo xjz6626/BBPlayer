@@ -68,6 +68,7 @@ export default function TextPlaylistImportPage() {
 				signal: controller.signal,
 				onProgress: setProgress,
 			})
+
 			setResult({
 				playlistId: imported.playlistId,
 				savedCount: imported.savedCount,
@@ -83,6 +84,7 @@ export default function TextPlaylistImportPage() {
 
 	const handlePaste = async () => {
 		const clipboardText = await Clipboard.getStringAsync()
+
 		if (!clipboardText) return
 		setText(clipboardText)
 		setResult(null)

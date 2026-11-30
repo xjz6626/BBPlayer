@@ -3,9 +3,11 @@ import { View } from 'react-native'
 import { useTheme } from 'react-native-paper'
 
 import IconButton from '@/components/common/IconButton'
+import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { usePlaybackOptions } from '@/hooks/player/usePlaybackOptions'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { usePlayerChaptersSheetStore } from '@/hooks/stores/usePlayerChaptersSheetStore'
+import { usePlayerCommentsPaneStore } from '@/hooks/stores/usePlayerCommentsPaneStore'
 import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStore'
 import { formatDurationToHHMMSS } from '@/utils/time'
 
@@ -14,18 +16,36 @@ import {
 	SecondaryPlaybackControls,
 } from './PlayerControlContent'
 
-export function PodcastControls() {
+export function PodcastControls({
+	commentsPane = false,
+	compact = false,
+}: {
+	/** 仅宽屏播放器提供：以侧边面板展示评论。 */
+	commentsPane?: boolean
+	compact?: boolean
+}) {
 	const { colors } = useTheme()
+	const currentTrack = useCurrentTrack()
+	// 只有 B 站曲目有评论区，本地曲目不显示入口。
+	const showComments = commentsPane && currentTrack?.source === 'bilibili'
+
+	const commentsOpen = usePlayerCommentsPaneStore(
+		(state) => showComments && state.isOpen,
+	)
+
 	const { speed, sleepEndTime } = usePlaybackOptions()
 	const [now, setNow] = useState(() => Date.now())
 	useEffect(() => {
 		if (!sleepEndTime) return
 		const interval = setInterval(() => setNow(Date.now()), 1000)
+
 		return () => clearInterval(interval)
 	}, [sleepEndTime])
+
 	const remaining = sleepEndTime
 		? Math.max(0, Math.ceil((sleepEndTime - now) / 1000))
 		: 0
+
 	const actions = [
 		{
 			icon: 'speedometer',
@@ -47,6 +67,16 @@ export function PodcastControls() {
 				void usePlayerChaptersSheetStore.getState().open()
 			},
 		},
+		...(showComments
+			? [
+					{
+						icon: 'comment-text-outline',
+						accessibilityLabel: '打开评论',
+						onPress: () => usePlayerCommentsPaneStore.getState().toggle(),
+						selected: commentsOpen,
+					},
+				]
+			: []),
 		{
 			icon: 'format-list-bulleted',
 			accessibilityLabel: '打开播放队列',
@@ -55,18 +85,27 @@ export function PodcastControls() {
 			},
 		},
 	]
+
 	return (
 		<View>
-			<View style={{ marginTop: 24 }}>
-				<MainPlaybackControls />
+			<View style={{ marginTop: compact ? 8 : 24 }}>
+				<MainPlaybackControls
+					podcast
+					size={compact ? 'compact' : 'normal'}
+				/>
 			</View>
-			<SecondaryPlaybackControls>
+			<SecondaryPlaybackControls compact={compact}>
 				{actions.map((action) => (
 					<IconButton
+						testID={`podcast-control-${action.icon}`}
 						key={action.icon}
 						icon={action.icon}
 						size={24}
-						iconColor={colors.onSurfaceVariant}
+						iconColor={
+							'selected' in action && action.selected
+								? colors.primary
+								: colors.onSurfaceVariant
+						}
 						onPress={action.onPress}
 						accessibilityLabel={action.accessibilityLabel}
 					/>

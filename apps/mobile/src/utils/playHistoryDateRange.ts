@@ -36,10 +36,12 @@ export const getPlayHistoryHeatmapRange = (
 ): PlayHistoryHeatmapRange => {
 	const today = dayjs(now).startOf('day')
 	const oneYearAgo = today.subtract(1, 'year')
+
 	const startDate = oneYearAgo.subtract(
 		oneYearAgo.day() - PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON,
 		'day',
 	)
+
 	const endTime = today.add(1, 'day')
 
 	return {

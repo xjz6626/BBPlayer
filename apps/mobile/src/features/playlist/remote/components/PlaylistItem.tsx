@@ -11,7 +11,6 @@ import { VariantPlainText } from '@/components/common/VariantPlainText'
 import useIsCurrentTrack from '@/hooks/player/useIsCurrentTrack'
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
 import { useMenuActions } from '@/hooks/ui/useMenuActions'
-import { analyticsService } from '@/lib/services/analyticsService'
 import {
 	LIST_ITEM_BORDER_RADIUS,
 	LIST_ITEM_COVER_SIZE,
@@ -60,10 +59,12 @@ const HighlightedText = ({
 }: Omit<React.ComponentProps<typeof Text>, 'children'> & { text: string }) => {
 	const { colors } = useTheme()
 	const parts = text.split(/(<em[^>]*>.*?<\/em>)/g)
+
 	return (
 		<Text {...props}>
 			{parts.map((part, index) => {
 				const match = /<em[^>]*>(.*?)<\/em>/.exec(part)
+
 				if (match) {
 					return (
 						<Text
@@ -75,6 +76,7 @@ const HighlightedText = ({
 						</Text>
 					)
 				}
+
 				// oxlint-disable-next-line react/no-array-index-key
 				return <Text key={index}>{part}</Text>
 			})}
@@ -130,10 +132,11 @@ export const TrackListItem = memo(function TrackListItem({
 			onPress={() => {
 				if (selectMode) {
 					toggleSelected(data.id)
+
 					return
 				}
+
 				if (isCurrentTrack) return
-				void analyticsService.logPlayerQueueAction('play_item')
 				onTrackPress()
 			}}
 			onLongPress={() => {
@@ -182,8 +185,8 @@ export const TrackListItem = memo(function TrackListItem({
 					<View style={styles.titleContainer}>
 						{data.titleHtml ? (
 							<HighlightedText
-								variant='bodySmall'
 								text={data.titleHtml}
+								variant='bodySmall'
 							/>
 						) : (
 							<VariantPlainText variant='bodySmall'>

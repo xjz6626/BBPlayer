@@ -1,4 +1,3 @@
-import * as DocumentPicker from 'expo-document-picker'
 import * as FileSystem from 'expo-file-system'
 import { useCallback, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -12,6 +11,7 @@ import { bilibiliFacade } from '@/lib/facades/bilibili'
 import type { Playlist } from '@/types/core/media'
 import { toastAndLogError } from '@/utils/error-handling'
 import log from '@/utils/log'
+import { pickImage } from '@/utils/pickImage'
 import toast from '@/utils/toast'
 
 const logger = log.extend('Components.EditPlaylistMetadataModal')
@@ -26,6 +26,7 @@ export default function EditPlaylistMetadataModal({
 	const [description, setDescription] = useState(playlist.description)
 	const [coverUrl, setCoverUrl] = useState(playlist.coverUrl)
 	const modalClose = useModalStore((state) => state.close)
+
 	const close = useCallback(
 		() => modalClose('EditPlaylistMetadata'),
 		[modalClose],
@@ -34,33 +35,42 @@ export default function EditPlaylistMetadataModal({
 	const fetchRemoteMetadata = useCallback(async () => {
 		if (!playlist.remoteSyncId) {
 			toast.error('播放列表的 remoteSyncId 为空，无法获取远程数据')
+
 			return
 		}
+
 		const result = await bilibiliFacade.fetchRemotePlaylistMetadata(
 			playlist.remoteSyncId,
 			playlist.type,
 		)
+
 		if (result.isErr()) {
 			toastAndLogError(
 				'获取远程播放列表元数据失败',
 				result.error,
 				'Components.EditPlaylistMetadataModal',
 			)
+
 			return
 		}
+
 		const metadata = result.value
 		setTitle(metadata.title)
 		setDescription(metadata.description)
 		setCoverUrl(metadata.coverUrl)
-		logger.debug('获取远程播放列表元数据成功', metadata)
+		logger.debug('playlist.metadata.fetched', {
+			'playlist.title': metadata.title,
+		})
 		toast.success('获取远程播放列表元数据成功')
 	}, [playlist.remoteSyncId, playlist.type])
 
 	const handleConfirm = useCallback(() => {
 		if (title.trim().length === 0) {
 			toast.error('标题不能为空')
+
 			return
 		}
+
 		editPlaylistMetadata({
 			playlistId: playlist.id,
 			payload: {
@@ -73,24 +83,26 @@ export default function EditPlaylistMetadataModal({
 	}, [close, coverUrl, description, editPlaylistMetadata, playlist.id, title])
 
 	const handleImagePicker = useCallback(async () => {
-		const result = await DocumentPicker.getDocumentAsync({
-			type: 'image/*',
-			copyToCacheDirectory: true,
-			multiple: false,
-		})
-		if (result.canceled || result.assets.length === 0) return
-		const assetFile = new FileSystem.File(result.assets[0].uri)
+		const imageUri = await pickImage()
+
+		if (!imageUri) return
+		const assetFile = new FileSystem.File(imageUri)
+
 		const coverDir = new FileSystem.Directory(
 			FileSystem.Paths.document,
 			'covers',
 		)
+
 		if (!coverDir.exists) {
 			coverDir.create({ intermediates: true })
 		}
+
 		const coverFile = new FileSystem.File(coverDir, assetFile.name)
+
 		if (coverFile.exists) {
 			coverFile.delete()
 		}
+
 		await assetFile.copy(coverFile)
 		setCoverUrl(coverFile.uri)
 	}, [])
@@ -108,6 +120,7 @@ export default function EditPlaylistMetadataModal({
 			<Dialog.Content style={styles.content}>
 				<TextInput
 					label='标题'
+					testID='edit-playlist-title-input'
 					value={title}
 					onChangeText={setTitle}
 					mode='outlined'
@@ -143,13 +156,23 @@ export default function EditPlaylistMetadataModal({
 			</Dialog.Content>
 			<Dialog.Actions style={styles.actionsContainer}>
 				{playlist.type !== 'local' && playlist.type !== 'dynamic' ? (
-					<Button onPress={fetchRemoteMetadata}>获取远程数据</Button>
+					<Button
+						testID='edit-playlist-fetch-remote'
+						onPress={fetchRemoteMetadata}
+					>
+						获取远程数据
+					</Button>
 				) : (
 					<View />
 				)}
 				<View style={styles.rightActionsContainer}>
 					<Button onPress={handleDismiss}>取消</Button>
-					<Button onPress={handleConfirm}>确定</Button>
+					<Button
+						testID='edit-playlist-confirm-button'
+						onPress={handleConfirm}
+					>
+						确定
+					</Button>
 				</View>
 			</Dialog.Actions>
 		</>

@@ -29,6 +29,8 @@ export interface TrackMenuItem {
 	onPress: () => void
 	danger?: boolean
 	isHighFreq?: boolean
+	/** 用于 e2e 与 Sentry 点击追踪的固定标识 */
+	testID?: string
 }
 
 interface TrackListItemProps {
@@ -97,6 +99,7 @@ export const TrackListItem = memo(function TrackListItem({
 	const renderDownloadStatus = useCallback(() => {
 		if (!downloadState) return null
 		let iconConfig
+
 		switch (downloadState) {
 			case DownloadState.COMPLETED:
 				iconConfig = {
@@ -152,8 +155,10 @@ export const TrackListItem = memo(function TrackListItem({
 			onPress={() => {
 				if (selectMode) {
 					if (!isReadOnly) toggleSelected(data.id)
+
 					return
 				}
+
 				if (isCurrentTrack) return
 				onTrackPress()
 			}}
@@ -246,7 +251,7 @@ export const TrackListItem = memo(function TrackListItem({
 									loop
 									animationType='scroll'
 									duration={130 * data.bilibiliMetadata.mainTrackTitle.length}
-									easing={Easing.linear}
+									easing={(value) => Easing.linear(value)}
 								>
 									{data.bilibiliMetadata.mainTrackTitle}
 								</TextTicker>
@@ -257,7 +262,8 @@ export const TrackListItem = memo(function TrackListItem({
 					{!disabled && (
 						<View>
 							{selectMode ? (
-								playlist.type === 'local' && !isSearching ? (
+								// 没有传入拖拽回调（如排序视图、只读共享歌单）时不显示拖拽手柄
+								onDragStart && playlist.type === 'local' && !isSearching ? (
 									<GestureDetector gesture={dragPan}>
 										<View style={styles.menuButton}>
 											<Icon
@@ -270,6 +276,7 @@ export const TrackListItem = memo(function TrackListItem({
 								) : null
 							) : (
 								<Touchable
+									testID='track-item-menu'
 									androidRipple={{}}
 									style={styles.menuButton}
 									disabled={!onMenuPress}

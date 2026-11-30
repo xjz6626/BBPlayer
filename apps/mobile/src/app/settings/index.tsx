@@ -1,21 +1,23 @@
-import { useObserve } from 'expo-observe'
-import { useRouter } from 'expo-router'
-import { useEffect } from 'react'
+import { Redirect, useRouter } from 'expo-router'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { Appbar, Divider, List, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
+import {
+	SETTINGS_SECTIONS,
+	useSettingsSplit,
+} from '@/components/layout/SettingsNavigation'
 
 export default function SettingsPage() {
 	const insets = useSafeAreaInsets()
 	const colors = useTheme().colors
 	const router = useRouter()
-	const { markInteractive } = useObserve()
 
-	useEffect(() => {
-		markInteractive()
-	}, [markInteractive])
+	const split = useSettingsSplit()
+
+	// 分栏时侧栏就是目录，直接展示第一个分区。
+	if (split) return <Redirect href={SETTINGS_SECTIONS[0].path} />
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -57,6 +59,7 @@ export default function SettingsPage() {
 					<Divider style={styles.divider} />
 					<List.Item
 						title='播放'
+						testID='settings-playback'
 						description='播放行为、启动行为、音效'
 						left={(props) => (
 							<List.Icon
@@ -71,6 +74,24 @@ export default function SettingsPage() {
 							/>
 						)}
 						onPress={() => router.navigate('/settings/playback')}
+					/>
+					<Divider style={styles.divider} />
+					<List.Item
+						title='CDN 设置'
+						description='首选 CDN、节点测速'
+						left={(props) => (
+							<List.Icon
+								{...props}
+								icon='cloud-outline'
+							/>
+						)}
+						right={(props) => (
+							<List.Icon
+								{...props}
+								icon='chevron-right'
+							/>
+						)}
+						onPress={() => router.navigate('/settings/cdn')}
 					/>
 					<Divider style={styles.divider} />
 					<List.Item

@@ -43,6 +43,7 @@ export const useModalStore = create<ModalState>()(
 
 			if (exists) {
 				toast.error(`已经打开 ${key} 了`)
+
 				return
 			}
 
@@ -55,16 +56,20 @@ export const useModalStore = create<ModalState>()(
 
 		replace: (currentKey, key, props, options) => {
 			const hasCurrent = get().modals.some((modal) => modal.key === currentKey)
+
 			const exists = get().modals.some(
 				(modal) => modal.key === key && modal.key !== currentKey,
 			)
 
 			if (!hasCurrent) {
 				get().open(key, props, options)
+
 				return
 			}
+
 			if (exists) {
 				toast.error(`已经打开 ${key} 了`)
+
 				return
 			}
 
@@ -85,6 +90,7 @@ export const useModalStore = create<ModalState>()(
 
 		closeTop: () => {
 			const topOne = get().modals[get().modals.length - 1]
+
 			if (topOne) {
 				get().close(topOne.key)
 			}
@@ -95,6 +101,7 @@ export const useModalStore = create<ModalState>()(
 				get().eventEmitter.off('modalHostDidClose', wrapper)
 				callback()
 			}
+
 			get().eventEmitter.on('modalHostDidClose', wrapper)
 		},
 	})),

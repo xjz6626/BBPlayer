@@ -1,7 +1,8 @@
+import { isNativeLyricsViewSupported } from '@bbplayer/lyrics-view'
 import { Orpheus } from '@bbplayer/orpheus'
 import { useFocusEffect, useRouter } from 'expo-router'
 import * as WebBrowser from 'expo-web-browser'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { Appbar, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -10,6 +11,7 @@ import { MenuView } from '@/components/common/FunctionalMenu'
 import IconButton from '@/components/common/IconButton'
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
 import UniversalSwitch from '@/components/common/UniversalSwitch'
+import { useSettingsSplit } from '@/components/layout/SettingsNavigation'
 import { alert } from '@/components/modals/AlertModal'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { useAppStore } from '@/hooks/stores/useAppStore'
@@ -32,39 +34,67 @@ function applyStatusBarLyricsProvider(
 
 export default function LyricsSettingsPage() {
 	const router = useRouter()
+	const split = useSettingsSplit()
 	const colors = useTheme().colors
 	const insets = useSafeAreaInsets()
 	const haveTrack = useCurrentTrack()
+	const lyriconConnectionToast = useRef<string | number | null>(null)
+
+	const finishLyriconConnectionToast = useCallback((connected = false) => {
+		const id = lyriconConnectionToast.current
+
+		if (id === null) return
+		lyriconConnectionToast.current = null
+
+		if (connected) {
+			toast.success('已连接词幕', { id, duration: 2000 })
+		} else {
+			toast.dismiss(id)
+		}
+	}, [])
 
 	const [isDesktopLyricsShown, setIsDesktopLyricsShown] = useState(
 		Orpheus.isDesktopLyricsShown,
 	)
+
 	const [isDesktopLyricsLocked, setIsDesktopLyricsLocked] = useState(
 		Orpheus.isDesktopLyricsLocked,
 	)
+
 	const [isStatusBarLyricsEnabled, setIsStatusBarLyricsEnabled] = useState(
 		Orpheus.isStatusBarLyricsEnabled,
 	)
+
 	const [isCarLyricsEnabled, setIsCarLyricsEnabled] = useState(
 		Orpheus.isCarLyricsEnabled,
 	)
+
 	const [isSuperLyricApiEnabled, setIsSuperLyricApiEnabled] = useState(
 		Orpheus.isSuperLyricApiEnabled,
 	)
+
 	const [isLyriconApiEnabled, setIsLyriconApiEnabled] = useState(
 		Orpheus.isLyriconApiEnabled,
 	)
+
 	const [statusBarLyricsProvider, setStatusBarLyricsProvider] = useState(
 		Orpheus.statusBarLyricsProvider ?? 'lyricon',
 	)
 
 	const lyricSource = useAppStore((state) => state.settings.lyricSource)
+
 	const enableVerbatimLyrics = useAppStore(
 		(state) => state.settings.enableVerbatimLyrics,
 	)
+
 	const enableOldSchoolStyleLyric = useAppStore(
 		(state) => state.settings.enableOldSchoolStyleLyric,
 	)
+
+	const enableAppleStyleLyrics = useAppStore(
+		(state) => state.settings.enableAppleStyleLyrics,
+	)
+
 	const setSettings = useAppStore((state) => state.setSettings)
 
 	const isStatusBarLyricsProviderActive =
@@ -74,14 +104,37 @@ export default function LyricsSettingsPage() {
 				? true
 				: isSuperLyricApiEnabled
 
+	const isLyriconConnecting =
+		statusBarLyricsProvider === 'lyricon' &&
+		isStatusBarLyricsEnabled &&
+		!isLyriconApiEnabled
+
 	const inactiveStatusBarLyricsProviderText =
 		statusBarLyricsProvider === 'lyricon'
-			? '（需安装词幕模块）'
+			? isLyriconConnecting
+				? '（正在连接词幕…）'
+				: '（未连接词幕模块）'
 			: statusBarLyricsProvider === 'meizu'
 				? '（仅支持 Flyme / 魅族状态栏歌词）'
 				: '（需安装 SuperLyric 模块）'
 
+	// Lyricon tries to connect when enabled; a failed attempt turns the setting off.
+	const isStatusBarLyricsSwitchDisabled =
+		statusBarLyricsProvider !== 'lyricon' && !isStatusBarLyricsProviderActive
+
 	const syncStates = useCallback(async () => {
+		if (
+			Orpheus.statusBarLyricsProvider !== 'lyricon' ||
+			!Orpheus.isStatusBarLyricsEnabled ||
+			Orpheus.isLyriconApiEnabled
+		) {
+			finishLyriconConnectionToast(
+				Orpheus.statusBarLyricsProvider === 'lyricon' &&
+					Orpheus.isStatusBarLyricsEnabled &&
+					Orpheus.isLyriconApiEnabled,
+			)
+		}
+
 		const hasPermission = await Orpheus.checkOverlayPermission()
 		// UI 开关仅在「设置开启」且「有权限」时显示为 ON
 		setIsDesktopLyricsShown(Orpheus.isDesktopLyricsShown && hasPermission)
@@ -91,7 +144,7 @@ export default function LyricsSettingsPage() {
 		setIsSuperLyricApiEnabled(Orpheus.isSuperLyricApiEnabled)
 		setIsLyriconApiEnabled(Orpheus.isLyriconApiEnabled)
 		setStatusBarLyricsProvider(Orpheus.statusBarLyricsProvider ?? 'lyricon')
-	}, [])
+	}, [finishLyriconConnectionToast])
 
 	const providerMenu = useMenuActions([
 		{
@@ -142,16 +195,20 @@ export default function LyricsSettingsPage() {
 	const enableDesktopLyrics = async () => {
 		try {
 			const hasPermission = await Orpheus.checkOverlayPermission()
+
 			if (hasPermission) {
 				await Orpheus.showDesktopLyrics()
 				void syncStates()
 				// 立即推送当前正在播放的歌词，不等下一首
 				const currentTrack = await Orpheus.getCurrentTrack()
+
 				if (currentTrack) {
 					void lyricService.pushLyricsToOverlays(currentTrack.id)
 				}
+
 				return
 			}
+
 			alert(
 				'桌面歌词',
 				'启用桌面歌词需要启用悬浮窗权限。跳转到设置后，请找到 BBPlayer，并允许显示悬浮窗',
@@ -194,13 +251,15 @@ export default function LyricsSettingsPage() {
 	useFocusEffect(
 		useCallback(() => {
 			void syncStates()
-		}, [syncStates]),
+
+			return () => finishLyriconConnectionToast()
+		}, [syncStates, finishLyriconConnectionToast]),
 	)
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header>
-				<Appbar.BackAction onPress={() => router.back()} />
+				{!split && <Appbar.BackAction onPress={() => router.back()} />}
 				<Appbar.Content title='歌词设置' />
 			</Appbar.Header>
 			<ScrollView
@@ -234,6 +293,19 @@ export default function LyricsSettingsPage() {
 						}
 					/>
 				</View>
+				{isNativeLyricsViewSupported && (
+					<View style={styles.settingRow}>
+						<Text>Apple Music 风格歌词（实验性）</Text>
+						<UniversalSwitch
+							value={enableAppleStyleLyrics}
+							onValueChange={() =>
+								setSettings({
+									enableAppleStyleLyrics: !enableAppleStyleLyrics,
+								})
+							}
+						/>
+					</View>
+				)}
 				{Platform.OS === 'android' && (
 					<>
 						<SettingsSectionTitle title='系统歌词（仅 Android）' />
@@ -292,8 +364,10 @@ export default function LyricsSettingsPage() {
 										const next = !isCarLyricsEnabled
 										Orpheus.isCarLyricsEnabled = next
 										await syncStates()
+
 										if (next) {
 											const currentTrack = await Orpheus.getCurrentTrack()
+
 											if (currentTrack) {
 												void lyricService.pushLyricsToOverlays(currentTrack.id)
 											}
@@ -317,7 +391,7 @@ export default function LyricsSettingsPage() {
 							<View style={{ flex: 1, marginRight: 16 }}>
 								<Text
 									style={
-										!isStatusBarLyricsProviderActive
+										isStatusBarLyricsSwitchDisabled
 											? { opacity: 0.4 }
 											: undefined
 									}
@@ -327,7 +401,7 @@ export default function LyricsSettingsPage() {
 										? inactiveStatusBarLyricsProviderText
 										: ''}
 								</Text>
-								{!isStatusBarLyricsProviderActive && (
+								{!isStatusBarLyricsProviderActive && !isLyriconConnecting && (
 									<Text
 										style={{
 											fontSize: 12,
@@ -342,26 +416,50 @@ export default function LyricsSettingsPage() {
 											)
 										}
 									>
-										未检测到可用环境，请点击查看配置文档
+										{statusBarLyricsProvider === 'lyricon'
+											? '开启时尝试连接，失败后自动关闭。点击查看配置文档'
+											: '未检测到可用环境，请点击查看配置文档'}
 									</Text>
 								)}
 							</View>
 							<UniversalSwitch
-								disabled={!isStatusBarLyricsProviderActive}
+								disabled={isStatusBarLyricsSwitchDisabled}
 								value={isStatusBarLyricsEnabled}
 								onValueChange={async () => {
+									const next = !isStatusBarLyricsEnabled
+
+									const connectLyricon =
+										statusBarLyricsProvider === 'lyricon' && next
+
+									const toastId = lyriconConnectionToast.current ?? undefined
+
 									try {
-										const next = !isStatusBarLyricsEnabled
+										if (connectLyricon) {
+											lyriconConnectionToast.current = toast.loading(
+												'正在连接词幕…',
+												{ id: toastId, duration: Infinity },
+											)
+										} else {
+											finishLyriconConnectionToast()
+										}
+
+										setIsStatusBarLyricsEnabled(next)
 										Orpheus.isStatusBarLyricsEnabled = next
 										await syncStates()
+
 										if (next) {
 											// 立即推送当前歌词
 											const currentTrack = await Orpheus.getCurrentTrack()
+
 											if (currentTrack) {
 												void lyricService.pushLyricsToOverlays(currentTrack.id)
 											}
 										}
 									} catch (e) {
+										finishLyriconConnectionToast()
+										setIsStatusBarLyricsEnabled(
+											Orpheus.isStatusBarLyricsEnabled,
+										)
 										toastAndLogError('设置失败', e, 'Settings')
 									}
 								}}

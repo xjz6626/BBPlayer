@@ -34,10 +34,12 @@ export default function SaveQueueToPlaylistModal({
 				'SaveQueueToPlaylistModal',
 			)
 			setLoading(false)
+
 			return
 		}
 
-		logger.info('保存队列到播放列表成功', res.value)
+		logger.info('playlist.queue.saved', res.value)
+
 		if (res.value.skippedCount > 0) {
 			toast.info(`已保存 ${res.value.savedCount} 首歌曲`, {
 				description: `${res.value.skippedCount} 首异常歌曲无法恢复，已跳过`,
@@ -50,6 +52,7 @@ export default function SaveQueueToPlaylistModal({
 						: undefined,
 			})
 		}
+
 		await Promise.all([
 			queryClient.invalidateQueries({
 				queryKey: playlistKeys.playlistLists(),
@@ -85,6 +88,7 @@ export default function SaveQueueToPlaylistModal({
 					取消
 				</Button>
 				<Button
+					testID='save-queue-confirm'
 					onPress={handleSave}
 					loading={loading}
 					disabled={loading}

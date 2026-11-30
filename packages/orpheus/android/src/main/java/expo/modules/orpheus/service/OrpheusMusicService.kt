@@ -1,22 +1,33 @@
 package expo.modules.orpheus.service
 
+import expo.modules.bbplayernative.telemetry.NativeLog
+
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
+import android.os.Handler
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -27,11 +38,25 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import expo.modules.orpheus.bilibili.BilibiliRepository
 import expo.modules.orpheus.R
+import expo.modules.orpheus.manager.AudioDebugTracker
+import expo.modules.orpheus.manager.AudioQualityInfo
+import expo.modules.orpheus.manager.AudioQualityStore
+import expo.modules.orpheus.manager.DolbySupport
+import expo.modules.orpheus.manager.DownloadQualityStore
+import expo.modules.orpheus.manager.EqualizerAudioProcessor
+import expo.modules.orpheus.manager.EqualizerConfigHolder
 import expo.modules.orpheus.manager.FloatingLyricsManager
 import expo.modules.orpheus.manager.LyricsConsumer
 import expo.modules.orpheus.manager.LyriconBackend
 import expo.modules.orpheus.manager.MeizuStatusBarLyricsBackend
+import expo.modules.orpheus.manager.FfmpegFirstMediaCodecAudioRenderer
+import expo.modules.orpheus.manager.LoudnessGainProcessor
+import expo.modules.orpheus.manager.LoudnessStreamTracker
+import expo.modules.orpheus.manager.LoudnessTrackingRenderer
+import expo.modules.orpheus.manager.PcmProcessingAudioSink
+import expo.modules.orpheus.manager.SpectrumCaptureAudioSink
 import expo.modules.orpheus.manager.StatusBarLyricsManager
 import expo.modules.orpheus.manager.SuperLyricBackend
 import expo.modules.orpheus.manager.TrackAudioEffectManager
@@ -39,6 +64,9 @@ import expo.modules.orpheus.manager.UnifiedLyricsManager
 import expo.modules.orpheus.model.LyricsData
 import expo.modules.orpheus.model.LyricsLine
 import expo.modules.orpheus.model.TrackRecord
+import expo.modules.orpheus.telemetry.LogTags
+import expo.modules.orpheus.telemetry.OrpheusTelemetry
+import expo.modules.orpheus.telemetry.PlaybackTracer
 import expo.modules.orpheus.util.CustomCommands
 import expo.modules.orpheus.util.DownloadUtil
 import expo.modules.orpheus.util.GeneralStorage
@@ -47,44 +75,46 @@ import expo.modules.orpheus.util.LoudnessStorage
 import expo.modules.orpheus.util.SleepTimeController
 import expo.modules.orpheus.util.TrackAudioEffectStorage
 import expo.modules.orpheus.util.TrackResumeStorage
-import expo.modules.orpheus.util.calculateLoudnessGain
-import expo.modules.orpheus.util.fadeInTo
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.cancel
+import expo.modules.orpheus.util.toMediaItem
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.math.abs
 
 class OrpheusMusicService : MediaLibraryService() {
 
     var player: ExoPlayer? = null
+
+    /** 音频调试页的数据来源，随 player 一起重建 */
+    var audioDebugTracker: AudioDebugTracker? = null
+        private set
     private var mediaSession: MediaLibrarySession? = null
+
+    @Volatile
     private var sleepTimerManager: SleepTimeController? = null
-    private var volumeFadeJob: Job? = null
-    private var currentLoudnessGain = 1.0f
-    private var scope = MainScope()
+    private var playbackRecoveryRunnable: Runnable? = null
+    private var playbackRecoveryMediaId: String? = null
+    private var playbackRecoveryAttempt = 0
+    var isRecoveringFromPlaybackError = false
+        private set
     private val trackAudioEffectManager = TrackAudioEffectManager()
+    private val loudnessTracker = LoudnessStreamTracker()
 
     lateinit var floatingLyricsManager: FloatingLyricsManager
     lateinit var statusBarLyricsManager: StatusBarLyricsManager
     private val serviceHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private var lastTrackFinishedAt: Long = 0
-    private var lastFinishedMediaId: String? = null
+
+    /**
+     * 队列最后一首自然播完（STATE_ENDED）时已经补发过 onTrackFinished 的音频。
+     * 之后切走它时不能再发一次，否则会多出一条播放记录；重新开始播放时清空
+     */
+    private var finishedAtQueueEndId: String? = null
     private val durationCache = mutableMapOf<String, Long>()
     lateinit var shuffleManager: ShuffleManager
     lateinit var lyricsManager: UnifiedLyricsManager
     private var currentMediaId: String? = null
     private val json = Json { ignoreUnknownKeys = true }
-    private var playbackRecoveryAttempt = 0
-    private var playbackRecoveryMediaId: String? = null
-    private var playbackRecoveryRunnable: Runnable? = null
-
-    @Volatile
-    var isRecoveringFromPlaybackError = false
-        private set
 
     private val lyricsUpdateRunnable = object : Runnable {
         override fun run() {
@@ -94,7 +124,10 @@ class OrpheusMusicService : MediaLibraryService() {
                     lyricsManager.updateTime(seconds)
                 }
             }
-            serviceHandler.postDelayed(this, 200)
+            // 没有任何歌词输出（桌面/状态栏/车机）时降频，减少后台唤醒；
+            // 仍保留低频轮询，这样任一输出被打开后 1 秒内就会恢复正常刷新
+            val interval = if (lyricsManager.hasActiveConsumers()) 200L else 1000L
+            serviceHandler.postDelayed(this, interval)
         }
     }
 
@@ -110,6 +143,10 @@ class OrpheusMusicService : MediaLibraryService() {
 
     companion object {
         private const val RESUME_SAVE_INTERVAL_MS = 5000L
+        private const val STREAM_MISMATCH_RECOVERY_COOLDOWN_MS = 60_000L
+
+        private inline fun <reified T : Throwable> Throwable.hasCause(): Boolean =
+            generateSequence(this) { it.cause }.take(16).any { it is T }
 
         var instance: OrpheusMusicService? = null
             private set(value) {
@@ -139,6 +176,7 @@ class OrpheusMusicService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            NativeLog.info(LogTags.SERVICE, "player.service.task_removed")
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)
@@ -148,17 +186,44 @@ class OrpheusMusicService : MediaLibraryService() {
         super.onUpdateNotification(session, true)
     }
 
+    /** Update presentation metadata without changing the source, position, or saved track artwork. */
+    fun refreshArtworkMetadata() {
+        val p = player ?: return
+        for (index in 0 until p.mediaItemCount) {
+            val item = p.getMediaItemAt(index)
+            val trackJson = item.mediaMetadata.extras?.getString("track_json") ?: continue
+            val track = try {
+                json.decodeFromString<TrackRecord>(trackJson)
+            } catch (e: Exception) {
+                NativeLog.warning(LogTags.SERVICE, "cover.track.parse_failed", mapOf("track.id" to item.mediaId), e)
+                continue
+            }
+            val artworkUri = track.toMediaItem(this).mediaMetadata.artworkUri
+            if (item.mediaMetadata.artworkUri == artworkUri && item.mediaMetadata.artworkData == null) continue
+            val metadata = item.mediaMetadata.buildUpon()
+                .setArtworkUri(artworkUri)
+                .setArtworkData(null)
+                .build()
+            p.replaceMediaItem(index, item.buildUpon().setMediaMetadata(metadata).build())
+        }
+    }
+
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        TrackAudioEffectStorage.initialize(this)
         instance = this
+        NativeLog.info(LogTags.SERVICE, "player.service.created")
 
         GeneralStorage.initialize(this)
+        GeneralStorage.restoreEqualizerConfigToHolder()
+        AudioQualityStore.init(applicationContext)
+        DownloadQualityStore.init(applicationContext)
+        DolbySupport.init(applicationContext)
         LoudnessStorage.initialize(this)
-        TrackAudioEffectStorage.initialize(this)
         TrackResumeStorage.initialize(this)
 
-        setMediaNotificationProvider(object : DefaultMediaNotificationProvider(this) {
+        setMediaNotificationProvider(ForegroundSafeNotificationProvider(object : DefaultMediaNotificationProvider(this) {
             override fun getMediaButtons(
                 session: MediaSession,
                 playerCommands: Player.Commands,
@@ -232,7 +297,7 @@ class OrpheusMusicService : MediaLibraryService() {
 
                 return builder.build()
             }
-        })
+        }))
 
         initializePlayer()
     }
@@ -248,21 +313,93 @@ class OrpheusMusicService : MediaLibraryService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
 
-        val renderersFactory = DefaultRenderersFactory(this)
-            .experimentalSetMediaCodecAsyncCryptoFlagEnabled(false)
+        // 功耗测量用的开关，只在创建播放器时读取
+        val testForceMediaCodec = GeneralStorage.isTestForceMediaCodec()
+        NativeLog.info(
+            LogTags.SERVICE,
+            "player.initialize.started",
+            mapOf(
+                "audio.ffmpeg_available" to androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable(),
+                "audio.force_media_codec" to testForceMediaCodec,
+            ),
+        )
+        OrpheusTelemetry.update(
+            "ffmpegAvailable" to androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable(),
+            "testForceMediaCodec" to testForceMediaCodec.takeIf { it },
+        )
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                1_000,
-                2_000
-            )
-            .build()
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            private var enableFloatOutput = false
+            private var enableAudioOutputPlaybackParams = false
+
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean
+            ): AudioSink? {
+                this.enableFloatOutput = enableFloatOutput
+                this.enableAudioOutputPlaybackParams = enableAudioOutputPlaybackParams
+                // 响度均衡和均衡器在 PcmProcessingAudioSink 里用浮点做，交给 DefaultAudioSink 的已经是 16 位，
+                // 所以 DefaultAudioSink 自己不需要处理器。开启 float 输出会绕过倍速，所以不要开启
+                val audioSink = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .setAudioProcessors(arrayOf<AudioProcessor>())
+                    .build()
+                val pcmSink = PcmProcessingAudioSink(
+                    audioSink,
+                    LoudnessGainProcessor(loudnessTracker),
+                    EqualizerAudioProcessor(EqualizerConfigHolder),
+                )
+                // 包一层，让频谱可以直接拿到播放器自己的 PCM
+                return SpectrumCaptureAudioSink(pcmSink)
+            }
+
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>
+            ) {
+                // 常见格式由 FFmpeg 在进程内解码，见 FfmpegFirstMediaCodecAudioRenderer
+                // 包一层是为了知道每个流属于哪首歌，响度均衡按歌切换增益
+                out.add(
+                    LoudnessTrackingRenderer(
+                        FfmpegFirstMediaCodecAudioRenderer(
+                            context,
+                            getCodecAdapterFactory(),
+                            mediaCodecSelector,
+                            enableDecoderFallback,
+                            eventHandler,
+                            eventListener,
+                            audioSink,
+                            preferFfmpeg = !testForceMediaCodec,
+                        ),
+                        loudnessTracker,
+                    )
+                )
+                if (testForceMediaCodec) return
+                // FFmpeg 渲染器要用单独的 sink：sink 只保存一个 listener，共用的话后构造的 FFmpeg 渲染器
+                // 会顶掉 MediaCodec 渲染器的，MediaCodec 渲染器就收不到 sink 的回调。
+                // 两个渲染器同一时间只会启用一个，所以也只会有一个 AudioTrack
+                val ffmpegAudioSink = buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)!!
+                out.add(
+                    LoudnessTrackingRenderer(
+                        FfmpegAudioRenderer(eventHandler, eventListener, ffmpegAudioSink),
+                        loudnessTracker,
+                    )
+                )
+            }
+        }.experimentalSetMediaCodecAsyncCryptoFlagEnabled(false)
 
         player = ExoPlayer.Builder(this, renderersFactory)
+            // 按渲染器实际需要安排 doSomeWork，而不是固定每 10ms 唤醒一次
+            .experimentalSetDynamicSchedulingEnabled(true)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -272,6 +409,11 @@ class OrpheusMusicService : MediaLibraryService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+
+        audioDebugTracker = AudioDebugTracker().also { tracker ->
+            tracker.onAudioFormatChangedListener = ::onAudioFormatChanged
+            player?.addAnalyticsListener(tracker)
+        }
 
         shuffleManager = ShuffleManager { player }
 
@@ -295,6 +437,8 @@ class OrpheusMusicService : MediaLibraryService() {
         )
 
         setupListeners()
+        AudioQualityStore.removeListener(audioQualityStoreListener)
+        AudioQualityStore.addListener(audioQualityStoreListener)
 
         var launchIntent = packageManager.getLaunchIntentForPackage(packageName)
 
@@ -336,26 +480,225 @@ class OrpheusMusicService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     fun ensurePlayer(): ExoPlayer {
         if (player == null) {
-            Log.w("OrpheusMusicService", "Player was null, reinitializing...")
+            NativeLog.warning(LogTags.SERVICE, "player.initialize.recovering")
             initializePlayer()
         }
         return player!!
     }
+
+    interface AudioQualityEventListener {
+        fun onAudioQualityChanged(info: AudioQualityInfo)
+    }
+
+    private val audioQualityEventListeners = CopyOnWriteArrayList<AudioQualityEventListener>()
+
+    fun addAudioQualityEventListener(listener: AudioQualityEventListener) {
+        audioQualityEventListeners.add(listener)
+    }
+
+    fun removeAudioQualityEventListener(listener: AudioQualityEventListener) {
+        audioQualityEventListeners.remove(listener)
+    }
+
+    private val audioQualityStoreListener: (String, AudioQualityInfo) -> Unit = { uri, info ->
+        serviceHandler.post {
+            val currentUri = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+            if (currentUri == uri && info.preferredQuality == playbackQualityOf(uri)) {
+                broadcastAudioQuality(info)
+            }
+        }
+    }
+
+    private fun broadcastAudioQuality(info: AudioQualityInfo) {
+        NativeLog.info(
+            LogTags.AUDIO,
+            "audio.quality.broadcast",
+            mapOf(
+                "audio.preferred_quality" to info.preferredQuality,
+                "audio.actual_kind" to info.actualKind,
+                "audio.actual_stream_id" to info.actualStreamId,
+                "audio.is_fallback" to info.isFallback,
+                "audio.listener_count" to audioQualityEventListeners.size,
+            ),
+        )
+        audioQualityEventListeners.forEach { listener -> listener.onAudioQualityChanged(info) }
+    }
+
+    /** 当前播放这首歌实际请求的音质：数据源打开时锁定的那一档，还没打开过则是全局设置 */
+    private fun playbackQualityOf(uriString: String): String =
+        AudioQualityStore.normalizePreference(
+            DownloadUtil.pinnedPlaybackQualityOf(uriString) ?: GeneralStorage.getPreferredAudioQuality()
+        )
+
+    /**
+     * 解码器拿到新格式，说明这首歌（或切换音质后重新加载的数据）已经开始播放。
+     * 命中缓存时不会重新解析 playurl，store 不会再发事件，这里补发一次当前的音质信息，
+     * 否则前端切换音质后会一直等不到结果
+     */
+    private fun onAudioFormatChanged(@Suppress("UNUSED_PARAMETER") format: Format) {
+        serviceHandler.post {
+            val uri = player?.currentMediaItem?.localConfiguration?.uri ?: return@post
+            if (!DownloadUtil.isBilibiliUri(uri)) return@post
+            broadcastAudioQuality(currentAudioQualityInfo(uri))
+        }
+    }
+
+    private fun currentAudioQualityInfo(uri: android.net.Uri): AudioQualityInfo {
+        val uriString = uri.toString()
+        if (!DownloadUtil.isBilibiliUri(uri)) {
+            val preferred = AudioQualityStore.normalizePreference(GeneralStorage.getPreferredAudioQuality())
+            return AudioQualityInfo(preferred, AudioQualityStore.KIND_LOCAL, null, null, null, false, false)
+        }
+        // 以这次播放打开数据源时的选择为准：起播后才下载完的歌这次仍在线播放
+        val fromDownload = DownloadUtil.pinnedPlaybackSourceIsDownloadOf(uriString)
+            ?: DownloadUtil.isFullyCachedInDownloadCache(this, uriString)
+        if (fromDownload) {
+            // 下载时记下的实际音轨；升级前下好的没有记录，只能从解码格式认出 Hi-Res / 杜比
+            DownloadQualityStore.get(DownloadUtil.downloadCacheKeyOf(uriString))?.let { return it }
+            val preferred = AudioQualityStore.normalizePreference(GeneralStorage.getPreferredAudioQuality())
+            // 下载的歌不受偏好影响，谈不上降级
+            inferPlaybackQuality(uri, preferred)?.let { return it.copy(isFallback = false, isFromDownloadCache = true) }
+            // AAC 的三档从格式上分不出来，只带上编码，界面显示「已下载 · AAC」
+            val codecs = currentInputFormatOf(uri)?.let { it.codecs?.takeIf(String::isNotBlank) ?: it.sampleMimeType }
+            return AudioQualityInfo(preferred, AudioQualityStore.KIND_LOCAL, null, codecs, null, false, true)
+        }
+        val preferred = playbackQualityOf(uriString)
+        AudioQualityStore.get(uriString, preferred)?.let { return it }
+        return inferPlaybackQuality(uri, preferred)
+            ?: AudioQualityInfo(preferred, AudioQualityStore.KIND_UNKNOWN, null, null, null, false, false)
+    }
+
+    private fun currentInputFormatOf(uri: android.net.Uri): Format? {
+        val item = player?.currentMediaItem ?: return null
+        if (item.localConfiguration?.uri?.toString() != uri.toString()) return null
+        // player.audioFormat 在切歌后、新格式到达前仍是上一首的，只认确实属于这首歌的格式
+        return audioDebugTracker?.inputFormatOf(item.mediaId)
+    }
+
+    private fun inferPlaybackQuality(uri: android.net.Uri, preferredQuality: String): AudioQualityInfo? {
+        val format = currentInputFormatOf(uri) ?: return null
+        val bitrate = if (format.bitrate > 0) format.bitrate else format.averageBitrate
+        return AudioQualityStore.inferFromAudioFormat(preferredQuality, format.sampleMimeType, format.codecs, bitrate)
+    }
+
+    fun getCurrentAudioQuality(): Map<String, Any?>? {
+        val item = player?.currentMediaItem ?: return null
+        val uri = item.localConfiguration?.uri ?: return null
+        return currentAudioQualityInfo(uri).toMap()
+    }
+
+    /** 正在播放和预加载的下一首的 URI，播放器还持有它们的数据源 */
+    fun activePlaybackUris(): Set<String> {
+        val player = player ?: return emptySet()
+        val next = player.nextMediaItemIndex
+        return setOfNotNull(
+            player.currentMediaItem?.localConfiguration?.uri?.toString(),
+            next.takeIf { it != C.INDEX_UNSET }
+                ?.let { player.getMediaItemAt(it).localConfiguration?.uri?.toString() },
+        )
+    }
+
+    /** 每首歌最近一次因流对不上而自动重载的时间，防止缓存以外的原因导致反复重载 */
+    private val streamMismatchRecoveredAt = HashMap<String, Long>()
+
+    /**
+     * 这个播放错误会不会被自动恢复：续读时取到的流和已缓存的不一致，重试几次仍然如此，
+     * 说明这首歌现在只能拿到另一条流，此时清掉它的播放缓存，从原位置用新的流重新加载
+     */
+    fun isRecoverableCacheError(error: androidx.media3.common.PlaybackException): Boolean {
+        if (!error.hasCause<DownloadUtil.StreamMismatchException>()) return false
+        val uri = player?.currentMediaItem?.localConfiguration?.uri?.toString() ?: return false
+        return canRecoverFromStreamMismatch(uri)
+    }
+
+    /** 只处理在线播放的 B 站音轨：播放下载文件时不会重新取流 */
+    private fun canRecoverFromStreamMismatch(uriString: String): Boolean {
+        val uri = uriString.toUri()
+        if (uri.scheme != "orpheus" || uri.host != "bilibili") return false
+        if (DownloadUtil.pinnedPlaybackSourceIsDownloadOf(uriString) == true) return false
+        val last = streamMismatchRecoveredAt[uriString] ?: return true
+        return SystemClock.elapsedRealtime() - last > STREAM_MISMATCH_RECOVERY_COOLDOWN_MS
+    }
+
+    /** 清掉当前曲目的播放缓存并从原位置重新加载 */
+    private fun recoverFromStreamMismatch(uriString: String, error: Throwable) {
+        val player = player ?: return
+        if (player.currentMediaItem?.localConfiguration?.uri?.toString() != uriString) return
+        if (!canRecoverFromStreamMismatch(uriString)) return
+        streamMismatchRecoveredAt[uriString] = SystemClock.elapsedRealtime()
+        // 先停掉播放器，释放还持有这个缓存 key 的数据源，再删缓存
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        audioDebugTracker?.invalidateInputFormat()
+        player.stop()
+        val cacheKey = DownloadUtil.purgePlaybackCache(this, uriString)
+        NativeLog.warning(
+            LogTags.STREAM,
+            "stream.cache.mismatch_purged",
+            mapOf("stream.cache_key" to cacheKey),
+            error,
+        )
+        player.seekTo(index, position)
+        player.prepare()
+        if (wasPlaying) player.play()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun reloadCurrentTrackForQualityChange(): Map<String, Any> {
+        val player = player ?: return mapOf("reloaded" to false, "reason" to "no_track")
+        val item = player.currentMediaItem ?: return mapOf("reloaded" to false, "reason" to "no_track")
+        val uri = item.localConfiguration?.uri ?: return mapOf("reloaded" to false, "reason" to "not_bilibili")
+        val uriString = uri.toString()
+        if (uri.scheme != "orpheus" || uri.host != "bilibili") {
+            return mapOf("reloaded" to false, "reason" to "not_bilibili")
+        }
+        if (DownloadUtil.isFullyCachedInDownloadCache(this, uriString)) {
+            return mapOf("reloaded" to false, "reason" to "downloaded")
+        }
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        val preferredQuality = AudioQualityStore.normalizePreference(GeneralStorage.getPreferredAudioQuality())
+        // stop 会释放所有 MediaPeriod（包括已经预加载的下一首），重新 prepare 时
+        // 每首歌都会新建数据源并锁定新的音质；不同音质的 LRU 缓存 key 不同，互不干扰
+        // 重新加载后格式回调到达前，tracker 里还是上次加载的格式，不能拿来推断这次的音质
+        audioDebugTracker?.invalidateInputFormat()
+        player.stop()
+        player.seekTo(index, position)
+        player.prepare()
+        if (wasPlaying) player.play()
+        NativeLog.info(
+            LogTags.AUDIO,
+            "audio.quality.reload",
+            mapOf(
+                "audio.preferred_quality" to preferredQuality,
+                "audio.reload_media_index" to index,
+                "audio.reload_position_ms" to position,
+                "audio.reload_was_playing" to wasPlaying,
+            ),
+        )
+        OrpheusTelemetry.update("audioQualityReload" to preferredQuality)
+        return mapOf("reloaded" to true, "reason" to "reloaded")
+    }
+
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         return mediaSession
     }
 
     override fun onDestroy() {
-        serviceHandler.removeCallbacks(lyricsUpdateRunnable)
         clearPlaybackRecovery()
+        trackAudioEffectManager.release()
+        NativeLog.info(LogTags.SERVICE, "player.service.destroyed")
+        PlaybackTracer.onServiceDestroyed()
+        serviceHandler.removeCallbacks(lyricsUpdateRunnable)
         serviceHandler.removeCallbacks(resumeSaveRunnable)
         saveCurrentResumeRecord()
         floatingLyricsManager.hide()
-        statusBarLyricsManager.onStop()
-        volumeFadeJob?.cancel()
-        trackAudioEffectManager.release()
-        scope.cancel()
+        statusBarLyricsManager.destroy()
+        AudioQualityStore.removeListener(audioQualityStoreListener)
+        audioDebugTracker?.onAudioFormatChangedListener = null
         instance = null
 
         mediaSession?.run {
@@ -376,10 +719,12 @@ class OrpheusMusicService : MediaLibraryService() {
     }
 
     fun startSleepTimer(durationMs: Long) {
+        NativeLog.info(LogTags.SERVICE, "player.sleep_timer.started", mapOf("player.duration_ms" to durationMs))
         sleepTimerManager?.start(durationMs)
     }
 
     fun cancelSleepTimer() {
+        NativeLog.info(LogTags.SERVICE, "player.sleep_timer.canceled")
         sleepTimerManager?.cancel()
     }
 
@@ -448,43 +793,44 @@ class OrpheusMusicService : MediaLibraryService() {
 
         if (restoredItems.isNotEmpty()) {
             val savedIndex = GeneralStorage.getSavedIndex()
+            val savedMediaId = restoredItems.getOrNull(savedIndex)?.mediaId
+            val uniqueItems = restoredItems.distinctBy { it.mediaId }
+            val restoredIndex = uniqueItems.indexOfFirst { it.mediaId == savedMediaId }
+            player.setMediaItems(uniqueItems)
+
             val savedPosition = GeneralStorage.getSavedPosition()
             val savedShuffleMode = GeneralStorage.getShuffleMode()
             val savedRepeatMode = GeneralStorage.getRepeatMode()
-            val savedMediaId = restoredItems.getOrNull(savedIndex)?.mediaId
-            val uniqueRestoredItems = restoredItems.distinctBy { item -> item.mediaId }
-            val queueWasDeduplicated = uniqueRestoredItems.size != restoredItems.size
+            NativeLog.info(
+                LogTags.SERVICE,
+                "player.queue.restored",
+                mapOf(
+                    "player.queue_size" to restoredItems.size,
+                    "player.queue_index" to savedIndex,
+                    "player.restore_position" to restorePosition,
+                    "player.shuffle_enabled" to savedShuffleMode,
+                    "player.repeat_mode" to savedRepeatMode,
+                ),
+            )
 
-            if (queueWasDeduplicated) {
-                Log.i(
-                    "OrpheusMusicService",
-                    "Removed ${restoredItems.size - uniqueRestoredItems.size} duplicate queue items during restore"
-                )
-                GeneralStorage.saveQueue(uniqueRestoredItems)
+            // 起播位置优先级：会话恢复位置 > podcast 逐首断点 > 从头开始
+            val startPositionMs = when {
+                restorePosition -> savedPosition
+                TrackResumeStorage.getStrategy() == TrackResumeStorage.STRATEGY_PODCAST -> {
+                    uniqueItems.getOrNull(restoredIndex)
+                        ?.let { TrackResumeStorage.get(it.mediaId) }
+                        ?.let { (it.position * 1000).toLong() } ?: 0L
+                }
+                else -> 0L
             }
 
-            player.setMediaItems(uniqueRestoredItems)
-
-            val restoredIndex = savedMediaId
-                ?.let { mediaId -> uniqueRestoredItems.indexOfFirst { item -> item.mediaId == mediaId } }
-                ?: C.INDEX_UNSET
-
-            if (restoredIndex != C.INDEX_UNSET) {
-                if (queueWasDeduplicated) {
-                    GeneralStorage.savePosition(restoredIndex, savedPosition)
-                }
-                val startPositionMs = when {
-                    restorePosition -> savedPosition
-                    TrackResumeStorage.getStrategy() == TrackResumeStorage.STRATEGY_PODCAST ->
-                        TrackResumeStorage.get(uniqueRestoredItems[restoredIndex].mediaId)
-                            ?.let { (it.position * 1000).toLong() } ?: 0L
-                    else -> 0L
-                }
+            if (uniqueItems.size != restoredItems.size) {
+                GeneralStorage.saveQueue(uniqueItems)
+                GeneralStorage.savePosition(restoredIndex.coerceAtLeast(0), if (restoredIndex >= 0) savedPosition else 0L)
+            }
+            if (restoredIndex >= 0) {
                 player.seekTo(restoredIndex, startPositionMs)
             } else {
-                if (queueWasDeduplicated) {
-                    GeneralStorage.savePosition(0, 0L)
-                }
                 player.seekTo(0, 0L)
             }
 
@@ -493,6 +839,7 @@ class OrpheusMusicService : MediaLibraryService() {
             player.repeatMode = savedRepeatMode
 
             currentMediaId = player.currentMediaItem?.mediaId
+            applyCurrentTrackAudioEffects()
 
             player.playWhenReady = GeneralStorage.isAutoplayOnStartEnabled()
             player.prepare()
@@ -549,8 +896,24 @@ class OrpheusMusicService : MediaLibraryService() {
             intent.putExtra("reason", reason)
             startService(intent)
         } catch (e: Exception) {
-            e.printStackTrace()
+            // 后台启动服务受限等情况，JS 侧会漏掉这次事件
+            NativeLog.warning(LogTags.SERVICE, "player.headless.start_failed", error = e)
         }
+    }
+
+    /**
+     * 队列最后一首播完时不会有 onPositionDiscontinuity，onTrackFinished 只能在 STATE_ENDED 里补发，
+     * 否则 JS 侧收不到，这一首就不会写进播放记录。iOS 在播完时就会发
+     */
+    private fun sendQueueEndTrackFinished() {
+        val player = player ?: return
+        val mediaId = player.currentMediaItem?.mediaId ?: return
+        if (mediaId == finishedAtQueueEndId) return
+        val duration = durationCache[mediaId]
+            ?: player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+            ?: return
+        finishedAtQueueEndId = mediaId
+        sendTrackFinishedEvent(mediaId, player.currentPosition / 1000.0, duration / 1000.0)
     }
 
     private fun sendTrackFinishedEvent(trackId: String, finalPosition: Double, duration: Double) {
@@ -565,44 +928,9 @@ class OrpheusMusicService : MediaLibraryService() {
             intent.putExtra("duration", duration)
             startService(intent)
         } catch (e: Exception) {
-            e.printStackTrace()
+            // 后台启动服务受限等情况，JS 侧会漏掉这次事件
+            NativeLog.warning(LogTags.SERVICE, "player.headless.start_failed", error = e)
         }
-    }
-
-    private fun resolveDurationMs(mediaItem: MediaItem, runtimeDurationMs: Long = C.TIME_UNSET): Long? {
-        if (runtimeDurationMs != C.TIME_UNSET && runtimeDurationMs > 0) {
-            durationCache[mediaItem.mediaId] = runtimeDurationMs
-            return runtimeDurationMs
-        }
-
-        durationCache[mediaItem.mediaId]?.let { return it }
-        return extractTrackRecord(mediaItem)?.duration
-            ?.takeIf { it > 0 }
-            ?.times(1000)
-            ?.toLong()
-    }
-
-    private fun finishTrack(
-        mediaItem: MediaItem,
-        finalPositionMs: Long,
-        runtimeDurationMs: Long = C.TIME_UNSET
-    ) {
-        val durationMs = resolveDurationMs(mediaItem, runtimeDurationMs) ?: return
-        val currentTime = System.currentTimeMillis()
-        if (
-            mediaItem.mediaId == lastFinishedMediaId &&
-            currentTime - lastTrackFinishedAt < 500
-        ) {
-            return
-        }
-
-        lastFinishedMediaId = mediaItem.mediaId
-        lastTrackFinishedAt = currentTime
-        sendTrackFinishedEvent(
-            mediaItem.mediaId,
-            finalPositionMs.coerceAtLeast(0) / 1000.0,
-            durationMs / 1000.0
-        )
     }
 
     private fun sendTrackPausedEvent() {
@@ -611,7 +939,8 @@ class OrpheusMusicService : MediaLibraryService() {
             intent.putExtra("eventName", "onTrackPaused")
             startService(intent)
         } catch (e: Exception) {
-            e.printStackTrace()
+            // 后台启动服务受限等情况，JS 侧会漏掉这次事件
+            NativeLog.warning(LogTags.SERVICE, "player.headless.start_failed", error = e)
         }
     }
 
@@ -621,7 +950,8 @@ class OrpheusMusicService : MediaLibraryService() {
             intent.putExtra("eventName", "onTrackResumed")
             startService(intent)
         } catch (e: Exception) {
-            e.printStackTrace()
+            // 后台启动服务受限等情况，JS 侧会漏掉这次事件
+            NativeLog.warning(LogTags.SERVICE, "player.headless.start_failed", error = e)
         }
     }
 
@@ -632,14 +962,41 @@ class OrpheusMusicService : MediaLibraryService() {
             intent.putExtra("trackId", trackId)
             startService(intent)
         } catch (e: Exception) {
-            e.printStackTrace()
+            // 后台启动服务受限等情况，JS 侧会漏掉这次事件
+            NativeLog.warning(LogTags.SERVICE, "player.headless.start_failed", error = e)
         }
     }
 
     private fun setupListeners() {
         player?.addListener(object : Player.Listener {
+            override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+                NativeLog.info(
+                    LogTags.SERVICE,
+                    "player.parameters.changed",
+                    mapOf(
+                        "player.speed" to playbackParameters.speed,
+                        "player.pitch" to playbackParameters.pitch,
+                    ),
+                )
+                OrpheusTelemetry.update("speed" to playbackParameters.speed.takeIf { it != 1f })
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                android.util.Log.d("StatusBarLyrics", "[Service] onIsPlayingChanged: $isPlaying | state=${player?.playbackState} mediaId=${player?.currentMediaItem?.mediaId}")
+                if (isPlaying) clearPlaybackRecovery()
+                if (isPlaying) finishedAtQueueEndId = null
+                val suppressionReason = player?.playbackSuppressionReason
+                val fields = mapOf(
+                    "player.is_playing" to isPlaying,
+                    "player.state_code" to player?.playbackState,
+                    "player.suppression_reason" to suppressionReason,
+                )
+                // 每次 seek、缓冲都会触发，只有被系统压制（如失去音频焦点）才上报
+                if (suppressionReason != null && suppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    NativeLog.info(LogTags.SERVICE, "player.playing.changed", fields)
+                } else {
+                    NativeLog.debug(LogTags.SERVICE, "player.playing.changed", fields)
+                }
+                PlaybackTracer.onIsPlayingChanged(isPlaying)
                 lyricsManager.setPlaybackState(isPlaying)
                 if (isPlaying) {
                     serviceHandler.removeCallbacks(lyricsUpdateRunnable)
@@ -655,38 +1012,15 @@ class OrpheusMusicService : MediaLibraryService() {
                 }
             }
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
-                    serviceHandler.removeCallbacks(resumeSaveRunnable)
-                }
-                val currentPlayer = player ?: return
-                val currentItem = currentPlayer.currentMediaItem ?: return
-                if (playbackState == Player.STATE_READY) {
-                    clearPlaybackRecovery()
-                    resolveDurationMs(currentItem, currentPlayer.duration)
-                } else if (playbackState == Player.STATE_ENDED) {
-                    finishTrack(
-                        currentItem,
-                        currentPlayer.currentPosition,
-                        currentPlayer.duration
-                    )
-                    TrackResumeStorage.clear(currentItem.mediaId)
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                schedulePlaybackRecovery(error)
-            }
-
             @OptIn(UnstableApi::class)
             override fun onMediaItemTransition(
                 mediaItem: androidx.media3.common.MediaItem?,
                 reason: Int
             ) {
+                // 锁定的档位只对还活着的数据源（正在播的和预加载的下一首）有意义，
+                // 其余的下次播放会按那时的默认音质重新锁定
+                DownloadUtil.clearPinnedPlaybackQualities(keep = activePlaybackUris())
                 val mediaId = mediaItem?.mediaId
-                if (mediaId != playbackRecoveryMediaId) {
-                    clearPlaybackRecovery()
-                }
                 val reasonStr = when (reason) {
                     Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "AUTO"
                     Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> "SEEK"
@@ -694,18 +1028,40 @@ class OrpheusMusicService : MediaLibraryService() {
                     Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "REPEAT"
                     else -> "UNKNOWN($reason)"
                 }
-                android.util.Log.d("StatusBarLyrics", "[Service] onMediaItemTransition: id=$mediaId reason=$reasonStr ts=${System.currentTimeMillis()}")
+                NativeLog.info(
+                    LogTags.SERVICE,
+                    "player.media.transitioned",
+                    mapOf(
+                        "track.id" to mediaId,
+                        "player.transition_reason" to reasonStr,
+                    ),
+                )
 
                 // If the same track is still current (e.g. an item was added/removed elsewhere
                 // in the queue causing a PLAYLIST_CHANGED transition with the same media ID),
                 // we should NOT reset lyrics or notify JS as it causes a UI flash and audio stutter.
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && mediaId == currentMediaId) {
-                    Log.d("OrpheusMusicService", "Ignoring onMediaItemTransition as track hasn't changed.")
+                    NativeLog.debug(LogTags.SERVICE, "player.media.transition_ignored", mapOf("track.id" to mediaId))
                     saveCurrentQueue()
-                    prefetchNextTrack()
                     return
                 }
+                clearPlaybackRecovery()
                 currentMediaId = mediaId
+                applyCurrentTrackAudioEffects()
+                mediaItem?.localConfiguration?.uri?.let { uri ->
+                    broadcastAudioQuality(currentAudioQualityInfo(uri))
+                }
+                OrpheusTelemetry.onMediaItemChanged(mediaId, mediaItem?.localConfiguration?.uri?.toString())
+                // 单曲循环回到开头不算一次起播
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    PlaybackTracer.onMediaItemTransition(
+                        mediaId,
+                        mediaItem?.localConfiguration?.uri?.toString(),
+                        reasonStr,
+                        player?.playWhenReady == true,
+                        player?.isPlaying == true,
+                    )
+                }
 
                 // 自然循环到同一音频：清除该音频断点，从头播放
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
@@ -721,23 +1077,41 @@ class OrpheusMusicService : MediaLibraryService() {
                 floatingLyricsManager.syncTrackInfo()
 
                 saveCurrentQueue()
-                prefetchNextTrack()
-                val uri = mediaItem?.localConfiguration?.uri?.toString()
-                val volumeData = uri?.let(LoudnessStorage::getLoudnessData) ?: 0.0
-                applyVolumeForCurrentItem(volumeData)
             }
 
-            @OptIn(UnstableApi::class)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                val item = player?.currentMediaItem
+                PlaybackTracer.onPlayWhenReadyChanged(
+                    playWhenReady,
+                    player?.isPlaying == true,
+                    item?.mediaId,
+                    item?.localConfiguration?.uri?.toString(),
+                )
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    applyCurrentTrackAudioEffects(animateVolume = false)
+                applyCurrentTrackAudioEffects()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // 能自动恢复的不算失败：起播事务留着，等恢复后的播放结果来结束
+                if (!isRecoverableCacheError(error)) {
+                    if (!schedulePlaybackRecovery(error)) {
+                        PlaybackTracer.onPlayerError(error.errorCodeName, error)
+                    }
+                    return
                 }
+                // 放到下一轮再处理，其他监听（ExpoOrpheusModule）还要用重载前的状态判断要不要报给 JS
+                val uri = player?.currentMediaItem?.localConfiguration?.uri?.toString()
+                if (uri != null) serviceHandler.post { recoverFromStreamMismatch(uri, error) }
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                DownloadUtil.clearPinnedPlaybackQualities(keep = activePlaybackUris())
+                // 超大队列是 OOM 的嫌疑之一：队列整体序列化成 JSON 存取，所以要在保存之前记下
+                player?.let { OrpheusTelemetry.update("queueSize" to it.mediaItemCount) }
                 saveCurrentQueue()
                 val player = player ?: return
-                prefetchNextTrack()
                 val currentItem = player.currentMediaItem ?: return
                 val duration = player.duration
                 if (duration != C.TIME_UNSET && duration > 0) {
@@ -755,6 +1129,12 @@ class OrpheusMusicService : MediaLibraryService() {
                 val isIndexChanged = oldPosition.mediaItemIndex != newPosition.mediaItemIndex
                 val trackChanged = oldPosition.mediaItem?.mediaId != newPosition.mediaItem?.mediaId
                 val lastMediaItem = oldPosition.mediaItem ?: return
+                val currentTime = System.currentTimeMillis()
+
+                // Debounce
+                if ((currentTime - lastTrackFinishedAt) < 200) {
+                    return
+                }
 
                 if (trackChanged) {
                     // 离开当前音频：使用离开时的位置补存旧音频，绝不能把新音频的位置写给旧音频
@@ -777,16 +1157,56 @@ class OrpheusMusicService : MediaLibraryService() {
                 }
 
                 if (isAutoTransition || isIndexChanged) {
-                    finishTrack(lastMediaItem, oldPosition.positionMs)
+                    // 播完队列最后一首时已经发过，这里切走它不再重复发
+                    if (lastMediaItem.mediaId == finishedAtQueueEndId) {
+                        finishedAtQueueEndId = null
+                        return
+                    }
+                    val duration = durationCache[lastMediaItem.mediaId] ?: return
+                    lastTrackFinishedAt = currentTime
+
+                    sendTrackFinishedEvent(
+                        lastMediaItem.mediaId,
+                        oldPosition.positionMs / 1000.0,
+                        duration / 1000.0
+                    )
                 }
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val stateName = when (playbackState) {
+                    Player.STATE_IDLE -> "IDLE"
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    else -> playbackState.toString()
+                }
+                val fields = mapOf(
+                    "player.state" to stateName,
+                    "track.id" to player?.currentMediaItem?.mediaId,
+                    "player.position_ms" to player?.currentPosition,
+                )
+                // BUFFERING/READY 每次 seek、切歌都会来回切换，只上报播完和停止
+                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                    NativeLog.info(LogTags.SERVICE, "player.state.changed", fields)
+                } else {
+                    NativeLog.debug(LogTags.SERVICE, "player.state.changed", fields)
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    // 队列最后一首自然播放完毕：清除断点
+                    serviceHandler.removeCallbacks(resumeSaveRunnable)
+                    player?.currentMediaItem?.let { TrackResumeStorage.clear(it.mediaId) }
+                    sendQueueEndTrackFinished()
+                } else if (playbackState == Player.STATE_IDLE) {
+                    serviceHandler.removeCallbacks(resumeSaveRunnable)
+                }
+            }
         })
     }
 
-    private fun schedulePlaybackRecovery(error: PlaybackException) {
-        val currentPlayer = player ?: return clearPlaybackRecovery()
-        val currentItem = currentPlayer.currentMediaItem ?: return clearPlaybackRecovery()
+    private fun schedulePlaybackRecovery(error: PlaybackException): Boolean {
+        val currentPlayer = player ?: return false
+        val currentItem = currentPlayer.currentMediaItem ?: return false
         val uri = currentItem.localConfiguration?.uri
         val isBilibiliItem = uri?.scheme == "orpheus" && uri.host == "bilibili"
         val messageChain = generateSequence<Throwable>(error) { it.cause }
@@ -795,11 +1215,12 @@ class OrpheusMusicService : MediaLibraryService() {
 
         if (
             !isBilibiliItem ||
+            DownloadUtil.pinnedPlaybackSourceIsDownloadOf(uri.toString()) == true ||
             !currentPlayer.playWhenReady ||
             !BilibiliPlaybackRecoveryPolicy.shouldRecover(error.errorCode, messageChain)
         ) {
             clearPlaybackRecovery()
-            return
+            return false
         }
 
         val mediaId = currentItem.mediaId
@@ -809,13 +1230,9 @@ class OrpheusMusicService : MediaLibraryService() {
             1
         }
         if (nextAttempt > BilibiliPlaybackRecoveryPolicy.MAX_RECOVERY_ATTEMPTS) {
-            Log.e(
-                "OrpheusMusicService",
-                "Bilibili playback recovery exhausted: mediaId=$mediaId",
-                error
-            )
+            NativeLog.warning(LogTags.STREAM, "bilibili.playback.recovery_exhausted", mapOf("track.id" to mediaId), error)
             clearPlaybackRecovery()
-            return
+            return false
         }
 
         playbackRecoveryAttempt = nextAttempt
@@ -823,10 +1240,9 @@ class OrpheusMusicService : MediaLibraryService() {
         isRecoveringFromPlaybackError = true
         playbackRecoveryRunnable?.let(serviceHandler::removeCallbacks)
 
-        val mediaItemIndex = currentPlayer.currentMediaItemIndex
         val positionMs = currentPlayer.currentPosition.coerceAtLeast(0L)
         val delayMs = BilibiliPlaybackRecoveryPolicy.retryDelayMs(nextAttempt)
-        DownloadUtil.invalidateBilibiliUri(uri)
+        BilibiliRepository.invalidateWbiKeys()
 
         val recoveryRunnable = Runnable {
             playbackRecoveryRunnable = null
@@ -840,15 +1256,13 @@ class OrpheusMusicService : MediaLibraryService() {
                 return@Runnable
             }
 
-            Log.w(
-                "OrpheusMusicService",
-                "Retrying Bilibili playback: mediaId=$mediaId, attempt=$nextAttempt"
-            )
-            activePlayer.seekTo(mediaItemIndex, positionMs)
+            NativeLog.info(LogTags.STREAM, "bilibili.playback.retry", mapOf("track.id" to mediaId, "stream.attempt" to nextAttempt))
+            activePlayer.seekTo(activePlayer.currentMediaItemIndex, positionMs)
             activePlayer.prepare()
         }
         playbackRecoveryRunnable = recoveryRunnable
         serviceHandler.postDelayed(recoveryRunnable, delayMs)
+        return true
     }
 
     private fun clearPlaybackRecovery() {
@@ -859,21 +1273,36 @@ class OrpheusMusicService : MediaLibraryService() {
         isRecoveringFromPlaybackError = false
     }
 
+    @OptIn(UnstableApi::class)
+    private fun applyCurrentTrackAudioEffects() {
+        val player = player ?: return
+        val trackId = player.currentMediaItem?.mediaId
+        if (trackId == null) {
+            trackAudioEffectManager.release()
+            player.volume = 1f
+            return
+        }
+        val profile = TrackAudioEffectStorage.getProfile(trackId)
+        // Volume normalization already runs in the upstream PCM audio sink.
+        player.volume = trackAudioEffectManager.apply(player, profile, 1f)
+    }
+
+    fun setTrackAudioEffectProfile(trackId: String, volumeDb: Double, vocalStrength: Double) {
+        TrackAudioEffectStorage.setProfile(trackId, volumeDb, vocalStrength)
+        if (player?.currentMediaItem?.mediaId == trackId) applyCurrentTrackAudioEffects()
+    }
+
+    fun resetTrackAudioEffectProfile(trackId: String) {
+        TrackAudioEffectStorage.resetProfile(trackId)
+        if (player?.currentMediaItem?.mediaId == trackId) applyCurrentTrackAudioEffects()
+    }
+
     private fun saveCurrentQueue() {
         val player = player ?: return
         val queue = List(player.mediaItemCount) { i -> player.getMediaItemAt(i) }
         if (queue.isNotEmpty()) {
             GeneralStorage.saveQueue(queue)
         }
-    }
-
-    @OptIn(UnstableApi::class)
-    private fun prefetchNextTrack() {
-        val currentPlayer = player ?: return
-        val nextIndex = currentPlayer.nextMediaItemIndex
-        if (nextIndex == C.INDEX_UNSET) return
-        val nextUri = currentPlayer.getMediaItemAt(nextIndex).localConfiguration?.uri
-        DownloadUtil.prefetchBilibiliUri(nextUri)
     }
 
     /**
@@ -889,6 +1318,13 @@ class OrpheusMusicService : MediaLibraryService() {
     private fun saveResumeRecordFor(mediaId: String?, positionMs: Long, durationMs: Long?) {
         if (mediaId == null || durationMs == null || durationMs <= 0) return
         TrackResumeStorage.save(mediaId, positionMs / 1000.0, durationMs / 1000.0)
+    }
+
+    private fun resolveDurationMs(item: MediaItem): Long? {
+        val current = player?.duration ?: C.TIME_UNSET
+        if (current != C.TIME_UNSET && current > 0) return current
+        val cached = durationCache[item.mediaId]
+        return if (cached != null && cached > 0) cached else null
     }
 
     /**
@@ -983,47 +1419,8 @@ class OrpheusMusicService : MediaLibraryService() {
         }
     }
 
-    @OptIn(UnstableApi::class)
-    private fun applyVolumeForCurrentItem(measuredI: Double) {
-        Log.d("LoudnessNormalization", "measuredI: $measuredI")
-        val isLoudnessNormalizationEnabled = GeneralStorage.isLoudnessNormalizationEnabled()
-        currentLoudnessGain = if (isLoudnessNormalizationEnabled) {
-            val target = -14.0 // bilibili 的这个值似乎是固定的
-            if (measuredI == 0.0) 1.0f else calculateLoudnessGain(measuredI, target)
-        } else {
-            1.0f
-        }
-        applyCurrentTrackAudioEffects(animateVolume = true)
-    }
-
-    private fun applyCurrentTrackAudioEffects(animateVolume: Boolean) {
-        val player = player ?: return
-        val trackId = player.currentMediaItem?.mediaId ?: return
-        val profile = TrackAudioEffectStorage.getProfile(trackId)
-        val targetVolume = trackAudioEffectManager.apply(player, profile, currentLoudnessGain)
-        val currentVolume = player.volume
-
-        volumeFadeJob?.cancel()
-        if (abs(currentVolume - targetVolume) < 0.001f) return
-
-        if (animateVolume) {
-            volumeFadeJob = player.fadeInTo(targetVolume, 600L, scope)
-        } else {
-            player.volume = targetVolume
-        }
-    }
-
-    fun setTrackAudioEffectProfile(trackId: String, volumeDb: Double, vocalStrength: Double) {
-        TrackAudioEffectStorage.setProfile(trackId, volumeDb, vocalStrength)
-        if (player?.currentMediaItem?.mediaId == trackId) {
-            applyCurrentTrackAudioEffects(animateVolume = false)
-        }
-    }
-
-    fun resetTrackAudioEffectProfile(trackId: String) {
-        TrackAudioEffectStorage.resetProfile(trackId)
-        if (player?.currentMediaItem?.mediaId == trackId) {
-            applyCurrentTrackAudioEffects(animateVolume = false)
-        }
+    /** 只能在主线程调用 */
+    fun setPlaybackSpeed(speed: Float) {
+        player?.setPlaybackSpeed(speed)
     }
 }

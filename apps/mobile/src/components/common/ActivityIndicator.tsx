@@ -34,6 +34,7 @@ const ActivityIndicator = memo(function ActivityIndicator({
 	const animation = activeSkin?.loadings[activeLoadingIndex]?.animation
 	const [failedAnimation, setFailedAnimation] = useState<string | null>(null)
 	const resolvedColor = color || colors.primary
+
 	const indicatorSize =
 		size === 'small'
 			? SMALL_INDICATOR_SIZE
@@ -60,9 +61,9 @@ const ActivityIndicator = memo(function ActivityIndicator({
 					loops={0}
 					clearsAfterStop={false}
 					onError={({ error }) => {
-						log.warning('[loading] failed to play themed animation', {
-							animation,
-							error,
+						log.warning('theme.loading.play_failed', {
+							'theme.animation': animation,
+							'error.message': error,
 						})
 						setFailedAnimation(animation)
 					}}

@@ -1,6 +1,5 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
-
 import useAppStore from '@/hooks/stores/useAppStore'
+import { useTracedInfiniteQuery } from '@/hooks/utils/useTracedQuery'
 import { getBilibiliMusicRecommendations } from '@/lib/services/bilibiliRecommendations'
 
 export const recommendationQueryKeys = {
@@ -11,7 +10,8 @@ export const recommendationQueryKeys = {
 export const useBilibiliMusicRecommendations = () => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
-	return useInfiniteQuery({
+	return useTracedInfiniteQuery({
+		span: { name: 'bilibili.recommendation.request' },
 		queryKey: recommendationQueryKeys.music(),
 		queryFn: ({ pageParam, signal }) =>
 			getBilibiliMusicRecommendations({ freshIndex: pageParam, signal }),

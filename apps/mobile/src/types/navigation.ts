@@ -35,6 +35,15 @@ export interface ModalPropsMap {
 	DonationQR: { type: 'wechat' | 'alipay' }
 	PlaybackSpeed: undefined
 	SingleTrackEffects: undefined
+	AudioQuality: {
+		/** default：设置页改默认音质，列出账号能用的全部档位；track：播放器菜单，只列这首歌有的档位并估算大小 */
+		scope: 'default' | 'track'
+	}
+	EqPresetName: {
+		mode: 'create' | 'rename'
+		initialName?: string
+		onConfirm: (name: string) => void | Promise<void>
+	}
 	LyricsSelection: undefined
 	SongShare: undefined
 	SyncLocalToBilibili: { playlistId: number }
@@ -61,6 +70,7 @@ export interface ModalPropsMap {
 }
 
 export type ModalKey = keyof ModalPropsMap
+
 export interface ModalInstance<K extends ModalKey = ModalKey> {
 	key: K
 	props: ModalPropsMap[K]

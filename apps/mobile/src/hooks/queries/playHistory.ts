@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { and, count, desc, gte, lt, or, sql } from 'drizzle-orm'
 
+import { useTracedQuery } from '@/hooks/utils/useTracedQuery'
 import drizzleDb from '@/lib/db/db'
 import * as schema from '@/lib/db/schema'
 import { trackService } from '@/lib/services/trackService'
@@ -33,7 +33,8 @@ export const playHistoryKeys = {
 export const usePlayHistoryHeatmap = (
 	range: PlayHistoryHeatmapRange = getPlayHistoryHeatmapRange(),
 ) => {
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'play_history.request' },
 		queryKey: playHistoryKeys.heatmap(range),
 		queryFn: async () => {
 			const localDate = sql<string>`date(
@@ -45,6 +46,7 @@ export const usePlayHistoryHeatmap = (
 				'unixepoch',
 				'localtime'
 			)`
+
 			const result = await drizzleDb
 				.select({
 					date: localDate,
@@ -71,6 +73,7 @@ export const usePlayHistoryHeatmap = (
 					data[row.date] = row.count
 				}
 			})
+
 			return data
 		},
 		networkMode: 'always',
@@ -79,7 +82,8 @@ export const usePlayHistoryHeatmap = (
 }
 
 export const usePlayHistoryByDate = (dateStr: string) => {
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'play_history.by_date' },
 		queryKey: playHistoryKeys.byDate(dateStr),
 		queryFn: async () => {
 			const date = dayjs(dateStr)
@@ -116,6 +120,7 @@ export const usePlayHistoryByDate = (dateStr: string) => {
 				.filter((row) => row.track !== null && row.track !== undefined)
 				.map((row) => {
 					const track = row.track as unknown as Track
+
 					return {
 						...track,
 						historyId: row.id,
@@ -132,16 +137,21 @@ export const usePlayHistoryByDate = (dateStr: string) => {
 }
 
 export const useMostPlayedTracks = (days: number, limit: number) => {
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'play_history.most_played' },
 		queryKey: playHistoryKeys.topPlayed(days, limit),
-		queryFn: async () => {
-			const result = await trackService.getMostPlayedTracksInLastDays({
-				days,
-				limit,
-			})
+		queryFn: async ({ span }) => {
+			const result = await trackService
+				.withTrace(span)
+				.getMostPlayedTracksInLastDays({
+					days,
+					limit,
+				})
+
 			if (result.isErr()) {
 				throw result.error
 			}
+
 			return result.value
 		},
 		enabled: true,

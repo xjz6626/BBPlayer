@@ -4,7 +4,7 @@ import { View } from 'react-native'
 
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
 
-type UniversalCheckboxProps = {
+export type UniversalCheckboxProps = {
 	status: 'checked' | 'unchecked' | 'indeterminate'
 	onPress?: () => void
 	disabled?: boolean
@@ -18,6 +18,7 @@ const UniversalCheckbox = memo(function UniversalCheckbox({
 	testID,
 }: UniversalCheckboxProps) {
 	const colorScheme = useResolvedColorScheme()
+
 	const checkbox = (
 		<Host
 			colorScheme={colorScheme}

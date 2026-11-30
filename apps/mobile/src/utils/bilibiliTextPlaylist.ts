@@ -25,12 +25,15 @@ export interface BilibiliTextParseResult {
 }
 
 const VIDEO_ID_PATTERN = '(?:BV[0-9A-Za-z]{10}|av[1-9][0-9]*)'
+
 const VIDEO_URL_REGEX = new RegExp(
 	`(?:https?:\\/\\/)?(?:(?:www|m)\\.)?bilibili\\.com\\/video\\/(${VIDEO_ID_PATTERN})(?:\\/)?(?:\\?[^\\s<>"']*)?`,
 	'gi',
 )
+
 const SHORT_URL_REGEX =
 	/(?:https?:\/\/)?b23\.tv\/([0-9A-Za-z]+)(?:\?[^\s<>"']*)?/gi
+
 const BARE_VIDEO_ID_REGEX = new RegExp(`\\b(${VIDEO_ID_PATTERN})\\b`, 'gi')
 
 const normalizeBvid = (videoId: string): string | null => {
@@ -39,6 +42,7 @@ const normalizeBvid = (videoId: string): string | null => {
 	}
 
 	const avidMatch = /^av([1-9][0-9]*)$/i.exec(videoId)
+
 	if (!avidMatch) return null
 
 	try {
@@ -50,9 +54,11 @@ const normalizeBvid = (videoId: string): string | null => {
 
 const parsePage = (value: string): number | undefined => {
 	const pageMatch = /(?:[?&])p=([1-9][0-9]*)/i.exec(value)
+
 	if (!pageMatch) return undefined
 
 	const page = Number(pageMatch[1])
+
 	return Number.isSafeInteger(page) ? page : undefined
 }
 
@@ -64,9 +70,11 @@ export const parseBilibiliVideoUrl = (
 		`(?:https?:\\/\\/)?(?:(?:www|m)\\.)?bilibili\\.com\\/video\\/(${VIDEO_ID_PATTERN})`,
 		'i',
 	).exec(value)
+
 	if (!match) return null
 
 	const bvid = normalizeBvid(match[1])
+
 	if (!bvid) return null
 
 	return {
@@ -85,6 +93,7 @@ const isInsideRange = (
 
 const referenceKey = (reference: BilibiliTextReference) => {
 	if (reference.kind === 'short') return `short:${reference.url.toLowerCase()}`
+
 	return `video:${reference.bvid}:${reference.page ?? 1}`
 }
 
@@ -99,15 +108,18 @@ export const parseBilibiliTextReferences = (
 	const urlRanges: { start: number; end: number }[] = []
 
 	VIDEO_URL_REGEX.lastIndex = 0
+
 	for (const match of text.matchAll(VIDEO_URL_REGEX)) {
 		const index = match.index
 		const raw = match[0]
 		const reference = parseBilibiliVideoUrl(raw, index)
+
 		if (reference) candidates.push(reference)
 		urlRanges.push({ start: index, end: index + raw.length })
 	}
 
 	SHORT_URL_REGEX.lastIndex = 0
+
 	for (const match of text.matchAll(SHORT_URL_REGEX)) {
 		const index = match.index
 		const raw = match[0]
@@ -121,11 +133,14 @@ export const parseBilibiliTextReferences = (
 	}
 
 	BARE_VIDEO_ID_REGEX.lastIndex = 0
+
 	for (const match of text.matchAll(BARE_VIDEO_ID_REGEX)) {
 		const index = match.index
+
 		if (isInsideRange(index, urlRanges)) continue
 
 		const bvid = normalizeBvid(match[1])
+
 		if (!bvid) continue
 		candidates.push({
 			kind: 'video',
@@ -138,10 +153,13 @@ export const parseBilibiliTextReferences = (
 	candidates.sort((a, b) => a.index - b.index)
 
 	const seen = new Set<string>()
+
 	const references = candidates.filter((reference) => {
 		const key = referenceKey(reference)
+
 		if (seen.has(key)) return false
 		seen.add(key)
+
 		return true
 	})
 
@@ -155,5 +173,6 @@ export const formatBilibiliTextReference = (
 	reference: BilibiliTextReference,
 ) => {
 	if (reference.kind === 'short') return reference.url
+
 	return `${reference.bvid}${reference.page ? ` · P${reference.page}` : ''}`
 }

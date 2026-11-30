@@ -5,9 +5,7 @@ import dayjs from 'dayjs'
 import { eq } from 'drizzle-orm'
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite'
 import { Image } from 'expo-image'
-import { useObserve } from 'expo-observe'
 import { useRouter } from 'expo-router'
-import { useIncomingShare } from 'expo-sharing'
 import {
 	useCallback,
 	useDeferredValue,
@@ -34,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import ActivityIndicator from '@/components/common/ActivityIndicator'
 import IconButton from '@/components/common/IconButton'
 import { alert } from '@/components/modals/AlertModal'
+import NativeTabPage from '@/components/NativeTabPage'
 import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
 import SearchSuggestions, {
 	type SearchHistoryItem,
@@ -47,9 +46,10 @@ import { useRecentPlaylists } from '@/hooks/queries/useRecentPlaylists'
 import useAppStore from '@/hooks/stores/useAppStore'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
-import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
+import { useAppIncomingShare } from '@/hooks/useAppIncomingShare'
 import db from '@/lib/db/db'
 import * as schema from '@/lib/db/schema'
+import { markPerfInteractive } from '@/lib/performance'
 import { mapBilibiliVideoDetailsToTrack } from '@/utils/bilibili-track'
 import { toastAndLogError } from '@/utils/error-handling'
 import {
@@ -66,35 +66,47 @@ const MAX_SEARCH_HISTORY = 10
 
 const getGreetingMsg = () => {
 	const hour = new Date().getHours()
+
 	if (hour >= 0 && hour < 6) return '凌晨好'
+
 	if (hour >= 6 && hour < 12) return '早上好'
+
 	if (hour >= 12 && hour < 18) return '下午好'
+
 	if (hour >= 18 && hour < 24) return '晚上好'
+
 	return '你好'
 }
 
 function HomePage() {
-	useNowPlayingBar()
 	const theme = useTheme()
 	const { colors } = theme
 	const insets = useSafeAreaInsets()
 	const router = useRouter()
 	const [searchQuery, setSearchQuery] = useState('')
 	const deferredSearchQuery = useDeferredValue(searchQuery)
+
 	const [searchHistory, setSearchHistory] =
 		useMMKVObject<SearchHistoryItem[]>(SEARCH_HISTORY_KEY)
+
 	const [isLoading, setIsLoading] = useState(false)
 	const [searchFocused, setSearchFocused] = useState(false)
+
 	const { resolvedSharedPayloads, isResolving, clearSharedPayloads } =
-		useIncomingShare()
+		useAppIncomingShare()
+
 	const hasBilibiliCookie = useAppStore((state) => state.hasBilibiliCookie)
+
 	const enableMinimalistMode = useAppStore(
 		(state) => state.settings.enableMinimalistMode,
 	)
+
 	const activeSkin = useActiveSkin()
+
 	const activeAvatarFrameIndex = useSkinStore(
 		(state) => state.activeAvatarFrameIndex,
 	)
+
 	const searchBarRef = useAnimatedRef<View>()
 	const syncFailuresSheetRef = useRef<TrueSheet>(null)
 
@@ -109,23 +121,24 @@ function HomePage() {
 			.where(eq(schema.playlistSyncQueue.status, 'failed'))
 			.limit(1),
 	)
+
 	const hasSyncFailures = (syncFailures?.length ?? 0) > 0
 
 	const { data: recentPlaylists } = useRecentPlaylists()
 	const { data: recommendationData } = useBilibiliMusicRecommendations()
 	const { playTrack } = useRemotePlaylist()
+
 	const recommendations = useMemo(() => {
 		const items = recommendationData?.pages.flat() ?? []
+
 		return Array.from(
 			new Map(items.map((item) => [item.detail.bvid, item])).values(),
 		).slice(0, 8)
 	}, [recommendationData])
 
-	const { markInteractive } = useObserve()
-
 	useEffect(() => {
-		markInteractive()
-	}, [markInteractive])
+		void markPerfInteractive()
+	}, [])
 
 	const greeting = getGreetingMsg()
 
@@ -151,6 +164,7 @@ function HomePage() {
 			}
 
 			const currentHistory = searchHistory ?? []
+
 			const existingIndex = currentHistory.findIndex(
 				(item) => item.text.toLowerCase() === query.toLowerCase(),
 			)
@@ -184,9 +198,11 @@ function HomePage() {
 			setIsLoading(true)
 			const addToHistory = await matchSearchStrategies(query)
 			const needAddToHistory = navigateWithSearchStrategy(addToHistory, router)
+
 			if (needAddToHistory === 1) {
 				addSearchHistory(query)
 			}
+
 			setIsLoading(false)
 			setSearchQuery('')
 			setSearchFocused(false)
@@ -221,6 +237,7 @@ function HomePage() {
 	const handleRemoveHistoryItem = useCallback(
 		(id: string) => {
 			const item = searchHistory?.find((h) => h.id === id)
+
 			if (!item) return
 			alert(
 				'删除搜索历史？',
@@ -243,6 +260,7 @@ function HomePage() {
 
 	useEffect(() => {
 		if (resolvedSharedPayloads.length === 0) return
+
 		if (resolvedSharedPayloads.length > 1) {
 			if (Platform.OS === 'android') {
 				ToastAndroid.show('收到多个共享内容，已忽略', ToastAndroid.SHORT)
@@ -254,13 +272,17 @@ function HomePage() {
 				)
 			}
 		}
+
 		const data = resolvedSharedPayloads[0]
 		let query: string | undefined
+
 		if (data.shareType === 'text') {
 			query = data.value
 		}
+
 		if (!query) {
 			clearSharedPayloads()
+
 			return
 		}
 
@@ -449,6 +471,7 @@ function HomePage() {
 										const lastMonth = dayjs()
 											.subtract(1, 'month')
 											.format('YYYY-MM-DD')
+
 										router.push(`/history/${lastMonth}`)
 									}}
 								>
@@ -882,4 +905,10 @@ const styles = StyleSheet.create({
 	},
 })
 
-export default HomePage
+export default function HomeTab() {
+	return (
+		<NativeTabPage name='(tabs)/index'>
+			<HomePage />
+		</NativeTabPage>
+	)
+}

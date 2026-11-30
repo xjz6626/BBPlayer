@@ -1,7 +1,14 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Image } from 'expo-image'
 
+import {
+	type BilibiliAccountTier,
+	resolveBilibiliAccountTier,
+} from '@/constants/audioQuality'
 import useAppStore from '@/hooks/stores/useAppStore'
+import {
+	useTracedInfiniteQuery,
+	useTracedQuery,
+} from '@/hooks/utils/useTracedQuery'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import { returnOrThrowAsync } from '@/utils/neverthrow-utils'
 
@@ -15,16 +22,21 @@ export const userQueryKeys = {
 	otherUserInfo: (mid: number) =>
 		[...userQueryKeys.all, 'otherUserInfo', mid] as const,
 	relation: (mid: number) => [...userQueryKeys.all, 'relation', mid] as const,
+	navInfo: (uid: string) => [...userQueryKeys.all, 'navInfo', uid] as const,
 }
 
 export const usePersonalInformation = () => {
 	const hasCookie = useAppStore((s) => s.hasBilibiliCookie())
 	const enabled = hasCookie
 
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'bilibili.user.self_info' },
 		queryKey: userQueryKeys.personalInformation(),
-		queryFn: async ({ signal }) => {
-			const res = await returnOrThrowAsync(bilibiliApi.getUserInfo({ signal }))
+		queryFn: async ({ signal, span }) => {
+			const res = await returnOrThrowAsync(
+				bilibiliApi.withTrace(span).getUserInfo({ signal }),
+			)
+
 			// 缓存用户信息和头像供离线时显示
 			if (res.name) {
 				useAppStore.getState().setBilibiliUserInfo({
@@ -33,17 +45,20 @@ export const usePersonalInformation = () => {
 					face: res.face,
 					cachedAt: Date.now(),
 				})
+
 				if (res.face) {
 					Image.prefetch(res.face, 'disk').catch(() => {
 						// Ignore error
 					})
 				}
 			}
+
 			return res
 		},
 		enabled,
 		initialData: () => {
 			const storeData = useAppStore.getState().bilibiliUserInfo
+
 			if (storeData && storeData.name) {
 				return {
 					mid: storeData.mid ?? 0,
@@ -51,6 +66,7 @@ export const usePersonalInformation = () => {
 					face: storeData.face,
 				} as import('@/types/apis/bilibili').BilibiliUserInfo
 			}
+
 			return undefined
 		},
 		initialDataUpdatedAt: () => {
@@ -60,13 +76,44 @@ export const usePersonalInformation = () => {
 	})
 }
 
+export const useBilibiliAccountAccess = () => {
+	const hasCookie = useAppStore((s) => s.hasBilibiliCookie())
+	const uid = useAppStore((s) => s.bilibiliCookie?.DedeUserID ?? '')
+
+	const query = useTracedQuery({
+		span: { name: 'bilibili.user.nav_info' },
+		queryKey: userQueryKeys.navInfo(uid),
+		queryFn: ({ signal, span }) =>
+			returnOrThrowAsync(bilibiliApi.withTrace(span).getNavInfo({ signal })),
+		enabled: hasCookie,
+		staleTime: 10 * 60 * 1000,
+		// 开通 / 过期大会员后要能马上反映到音质选项上：每次打开音质面板都重新拉一次，
+		// 拉取期间先用缓存里的旧结果
+		refetchOnMount: 'always',
+		retry: 1,
+	})
+
+	const tier: BilibiliAccountTier = resolveBilibiliAccountTier({
+		hasCookie,
+		navInfo: query.data,
+	})
+
+	return {
+		tier,
+		isLoading: hasCookie && query.isPending,
+		isError: hasCookie && query.isError,
+	}
+}
+
 export const useRecentlyPlayed = () => {
 	const hasCookie = useAppStore((s) => s.hasBilibiliCookie())
 	const enabled = hasCookie
-	return useQuery({
+
+	return useTracedQuery({
+		span: { name: 'bilibili.user.recently_played' },
 		queryKey: userQueryKeys.recentlyPlayed(),
-		queryFn: ({ signal }) =>
-			returnOrThrowAsync(bilibiliApi.getHistory({ signal })),
+		queryFn: ({ signal, span }) =>
+			returnOrThrowAsync(bilibiliApi.withTrace(span).getHistory({ signal })),
 		enabled,
 		staleTime: 1 * 60 * 1000,
 	})
@@ -79,11 +126,13 @@ export const useInfiniteGetUserUploadedVideos = (
 	// 这个接口有风控校验
 	const hasCookie = useAppStore((s) => s.hasBilibiliCookie())
 	const enabled = !!mid && hasCookie
-	return useInfiniteQuery({
+
+	return useTracedInfiniteQuery({
+		span: { name: 'bilibili.user.uploaded_videos' },
 		queryKey: userQueryKeys.uploadedVideos(mid, keyword),
-		queryFn: ({ pageParam, signal }) =>
+		queryFn: ({ pageParam, signal, span }) =>
 			returnOrThrowAsync(
-				bilibiliApi.getUserUploadedVideos({
+				bilibiliApi.withTrace(span).getUserUploadedVideos({
 					mid,
 					pn: pageParam,
 					keyword,
@@ -93,9 +142,11 @@ export const useInfiniteGetUserUploadedVideos = (
 		enabled,
 		getNextPageParam: (lastPage) => {
 			const nowLoaded = lastPage.page.pn * lastPage.page.ps
+
 			if (nowLoaded >= lastPage.page.count) {
 				return undefined
 			}
+
 			return lastPage.page.pn + 1
 		},
 		initialPageParam: 1,
@@ -107,10 +158,14 @@ export const useOtherUserInfo = (mid: number, requireCookie = true) => {
 	// 这个接口有风控校验
 	const hasCookie = useAppStore((s) => s.hasBilibiliCookie())
 	const enabled = !!mid && (!requireCookie || hasCookie)
-	return useQuery({
+
+	return useTracedQuery({
+		span: { name: 'bilibili.user.info' },
 		queryKey: userQueryKeys.otherUserInfo(mid),
-		queryFn: ({ signal }) =>
-			returnOrThrowAsync(bilibiliApi.getOtherUserInfo({ mid, signal })),
+		queryFn: ({ signal, span }) =>
+			returnOrThrowAsync(
+				bilibiliApi.withTrace(span).getOtherUserInfo({ mid, signal }),
+			),
 		enabled,
 		staleTime: 24 * 60 * 1000, // 不需要刷新太频繁
 	})
@@ -119,7 +174,8 @@ export const useOtherUserInfo = (mid: number, requireCookie = true) => {
 export const useUserRelation = (mid?: number) => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
-	return useQuery({
+	return useTracedQuery({
+		span: { name: 'bilibili.user.request' },
 		queryKey: userQueryKeys.relation(mid ?? 0),
 		queryFn: ({ signal }) =>
 			returnOrThrowAsync(bilibiliApi.getUserRelation({ mid: mid!, signal })),

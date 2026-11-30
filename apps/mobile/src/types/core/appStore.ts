@@ -4,15 +4,18 @@ type AppThemeMode = 'system' | 'light' | 'dark'
 
 interface Settings {
 	defaultPlayerMode: 'music' | 'podcast'
+	podcastSubtitleLanguage?: string
 	sendPlayHistory: boolean
 	enableDebugLog: boolean
 	enableOldSchoolStyleLyric: boolean
 	enableSpectrumVisualizer: boolean
 	themeMode: AppThemeMode
 	playerBackgroundStyle: 'gradient' | 'md3' | 'fluid'
+	pureWhiteBackground: boolean
 	nowPlayingBarStyle: 'float' | 'bottom'
 	lyricSource: 'auto' | 'netease' | 'qqmusic' | 'kugou'
 	enableVerbatimLyrics: boolean
+	enableAppleStyleLyrics: boolean // 实验性，仅 Android
 	enableDataCollection: boolean
 	downloadMaxParallelTasks: number
 	enableMinimalistMode: boolean

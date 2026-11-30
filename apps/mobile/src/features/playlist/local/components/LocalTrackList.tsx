@@ -1,3 +1,4 @@
+import { TvFocusScope } from '@bbplayer/native'
 import { DownloadState } from '@bbplayer/orpheus'
 import { Icon as ExpoIcon, Host } from '@expo/ui'
 import type {
@@ -8,6 +9,7 @@ import { LegendList } from '@legendapp/list/react-native'
 import { TrueSheet } from '@lodev09/react-native-true-sheet'
 import type { RefObject } from 'react'
 import { useCallback, useMemo, useRef, useState } from 'react'
+import type { ScrollViewInstance } from 'react-native'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import SquircleView from 'react-native-fast-squircle'
 import {
@@ -108,6 +110,7 @@ const renderItem = ({
 	}
 >) => {
 	if (!extraData) throw new Error('Extradata 不存在')
+
 	const {
 		handleTrackPress,
 		handleMenuPress,
@@ -124,12 +127,14 @@ const renderItem = ({
 		insertAfterIndex,
 		colors,
 	} = extraData
+
 	const downloadState = downloadStatus
 		? downloadStatus[item.uniqueKey]
 		: undefined
 
 	const isUnplayableOffline =
 		isOffline && playableOfflineKeys && !playableOfflineKeys.has(item.uniqueKey)
+
 	const isReadOnly = extraData.isReadOnly === true
 
 	return (
@@ -142,9 +147,9 @@ const renderItem = ({
 						handleMenuPress(item, downloadState)
 					}}
 					onDragStart={
-						isReadOnly
+						isReadOnly || !onDragStart
 							? undefined
-							: (absoluteY) => onDragStart?.(index, item.id, absoluteY)
+							: (absoluteY) => onDragStart(index, item.id, absoluteY)
 					}
 					onDragUpdate={isReadOnly ? undefined : onDragUpdate}
 					onDragEnd={isReadOnly ? undefined : onDragEnd}
@@ -203,6 +208,7 @@ const HighFreqButton = ({
 			cornerSmoothing={0.6}
 		>
 			<TouchableRipple
+				testID={item.testID}
 				onPress={() => {
 					onDismiss(item.onPress)
 				}}
@@ -255,17 +261,20 @@ export function LocalTrackList({
 	onDragUpdate,
 	onDragEnd,
 	insertAfterIndex,
-	...flashListProps
+	ListFooterComponent,
+	...legendListProps
 }: LocalTrackListProps) {
 	const haveTrack = useCurrentTrack()
 	const insets = useSafeAreaInsets()
 	const theme = useTheme()
+
 	const isReadOnly =
 		playlist.shareRole === 'subscriber' || playlist.type === 'dynamic'
+
 	const ids = tracks.map((t) => t.uniqueKey)
 	const { data: downloadStatus } = useBatchDownloadStatus(ids)
 	const sheetRef = useRef<TrueSheet>(null)
-	const menuScrollViewRef = useRef<ScrollView>(null)
+	const menuScrollViewRef = useRef<ScrollViewInstance>(null)
 	const [menuSheetMounted, setMenuSheetMounted] = useState(false)
 	const { deferAction, runPendingAction } = useDeferredSheetAction()
 
@@ -278,8 +287,10 @@ export function LocalTrackList({
 		track: null,
 		downloadState: undefined,
 	})
+
 	const setMenuSheetRef = useCallback((sheet: TrueSheet | null) => {
 		sheetRef.current = sheet
+
 		if (sheet) {
 			sheet.present().catch(() => {
 				setMenuState((prev) => ({ ...prev, visible: false }))
@@ -290,12 +301,15 @@ export function LocalTrackList({
 	const handleMenuPress = useCallback(
 		(track: Track, downloadState?: DownloadState) => {
 			setMenuState({ visible: true, track, downloadState })
+
 			if (sheetRef.current) {
 				sheetRef.current?.present().catch(() => {
 					setMenuState((prev) => ({ ...prev, visible: false }))
 				})
+
 				return
 			}
+
 			setMenuSheetMounted(true)
 		},
 		[],
@@ -314,6 +328,7 @@ export function LocalTrackList({
 	const { highFreqItems, normalItems } = (() => {
 		if (!menuState.track) return { highFreqItems: [], normalItems: [] }
 		const allItems = trackMenuItems(menuState.track, menuState.downloadState)
+
 		return {
 			highFreqItems: allItems.filter((i) => i.isHighFreq),
 			normalItems: allItems.filter((i) => !i.isHighFreq),
@@ -394,11 +409,11 @@ export function LocalTrackList({
 						>
 							•
 						</Text>
-					) : null) ?? flashListProps.ListFooterComponent
+					) : null) ?? ListFooterComponent
 				}
 				onEndReached={onEndReached}
 				onEndReachedThreshold={0.8}
-				{...flashListProps}
+				{...legendListProps}
 			/>
 			{menuSheetMounted && (
 				<TrueSheet
@@ -413,110 +428,115 @@ export function LocalTrackList({
 					}}
 					scrollableRef={menuScrollViewRef}
 				>
-					<ScrollView
-						ref={menuScrollViewRef}
-						style={{ marginTop: 32, flex: 1 }}
-					>
-						{menuState.track && (
-							<>
-								<View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-									<View
-										style={{
-											flexDirection: 'row',
-											gap: 8,
-											alignItems: 'center',
-										}}
-									>
-										<CoverWithPlaceHolder
-											id={menuState.track.id}
-											cover={
-												menuState.downloadState === DownloadState.COMPLETED
-													? resolveTrackCover(
-															menuState.track.uniqueKey,
-															menuState.track.coverUrl,
-														)
-													: menuState.track.coverUrl
-											}
-											title={menuState.track.title}
-											size={LIST_ITEM_COVER_SIZE}
-										/>
-										<View style={{ flex: 1, flexDirection: 'column' }}>
-											<Text variant='titleMedium'>{menuState.track.title}</Text>
-											<Text
-												variant='bodySmall'
-												style={{ opacity: 0.6 }}
-												numberOfLines={1}
-											>
-												{menuState.track.artist?.name ?? '未知艺术家'}
-											</Text>
-										</View>
-									</View>
-									<Divider style={{ marginTop: 12 }} />
-									{highFreqItems.length > 0 && (
+					<TvFocusScope style={{ flex: 1 }}>
+						<ScrollView
+							ref={menuScrollViewRef}
+							style={{ marginTop: 32, flex: 1 }}
+						>
+							{menuState.track && (
+								<>
+									<View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
 										<View
 											style={{
 												flexDirection: 'row',
-												paddingBottom: 12,
-												paddingTop: 16,
-												width: '100%',
+												gap: 8,
+												alignItems: 'center',
 											}}
 										>
-											{highFreqItems.map((item, index) => (
-												<HighFreqButton
-													// oxlint-disable-next-line react/no-array-index-key
-													key={index}
-													item={item}
-													onDismiss={dismissMenu}
-												/>
-											))}
-										</View>
-									)}
-								</View>
-
-								{normalItems.map((menuItem, index) => (
-									<List.Item
-										// oxlint-disable-next-line react/no-array-index-key
-										key={index}
-										title={menuItem.title}
-										titleStyle={
-											menuItem.danger ? { color: theme.colors.error } : {}
-										}
-										left={(props) =>
-											menuItem.leadingIcon ? (
-												<View
-													style={[
-														props.style,
-														{
-															width: 40,
-															height: 40,
-															alignItems: 'center',
-															justifyContent: 'center',
-														},
-													]}
-													pointerEvents='none'
+											<CoverWithPlaceHolder
+												id={menuState.track.id}
+												cover={
+													menuState.downloadState === DownloadState.COMPLETED
+														? resolveTrackCover(
+																menuState.track.uniqueKey,
+																menuState.track.coverUrl,
+															)
+														: menuState.track.coverUrl
+												}
+												title={menuState.track.title}
+												size={LIST_ITEM_COVER_SIZE}
+											/>
+											<View style={{ flex: 1, flexDirection: 'column' }}>
+												<Text variant='titleMedium'>
+													{menuState.track.title}
+												</Text>
+												<Text
+													variant='bodySmall'
+													style={{ opacity: 0.6 }}
+													numberOfLines={1}
 												>
-													<Host matchContents>
-														<ExpoIcon
-															name={menuItem.leadingIcon}
-															size={24}
-															color={
-																menuItem.danger
-																	? theme.colors.error
-																	: theme.colors.onSurface
-															}
-														/>
-													</Host>
-												</View>
-											) : null
-										}
-										onPress={() => {
-											dismissMenu(menuItem.onPress)
-										}}
-									/>
-								))}
-							</>
-						)}
-					</ScrollView>
+													{menuState.track.artist?.name ?? '未知艺术家'}
+												</Text>
+											</View>
+										</View>
+										<Divider style={{ marginTop: 12 }} />
+										{highFreqItems.length > 0 && (
+											<View
+												style={{
+													flexDirection: 'row',
+													paddingBottom: 12,
+													paddingTop: 16,
+													width: '100%',
+												}}
+											>
+												{highFreqItems.map((item, index) => (
+													<HighFreqButton
+														// oxlint-disable-next-line react/no-array-index-key
+														key={index}
+														item={item}
+														onDismiss={dismissMenu}
+													/>
+												))}
+											</View>
+										)}
+									</View>
+
+									{normalItems.map((menuItem, index) => (
+										<List.Item
+											testID={menuItem.testID}
+											// oxlint-disable-next-line react/no-array-index-key
+											key={index}
+											title={menuItem.title}
+											titleStyle={
+												menuItem.danger ? { color: theme.colors.error } : {}
+											}
+											left={(props) =>
+												menuItem.leadingIcon ? (
+													<View
+														style={[
+															props.style,
+															{
+																width: 40,
+																height: 40,
+																alignItems: 'center',
+																justifyContent: 'center',
+															},
+														]}
+														pointerEvents='none'
+													>
+														<Host matchContents>
+															<ExpoIcon
+																name={menuItem.leadingIcon}
+																size={24}
+																color={
+																	menuItem.danger
+																		? theme.colors.error
+																		: theme.colors.onSurface
+																}
+															/>
+														</Host>
+													</View>
+												) : null
+											}
+											onPress={() => {
+												dismissMenu(menuItem.onPress)
+											}}
+										/>
+									))}
+								</>
+							)}
+						</ScrollView>
+					</TvFocusScope>
 				</TrueSheet>
 			)}
 		</>

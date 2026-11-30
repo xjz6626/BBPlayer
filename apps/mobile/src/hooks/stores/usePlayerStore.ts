@@ -1,4 +1,8 @@
-import { Orpheus, type Track as OrpheusTrack } from '@bbplayer/orpheus'
+import {
+	Orpheus,
+	PlaybackState,
+	type Track as OrpheusTrack,
+} from '@bbplayer/orpheus'
 import { create } from 'zustand'
 
 import { trackService } from '@/lib/services/trackService'
@@ -12,13 +16,16 @@ let initialized = false
 const createFallbackTrack = (track: OrpheusTrack): Track | null => {
 	try {
 		const url = new URL(track.url)
+
 		if (url.protocol !== 'orpheus:' || url.hostname !== 'bilibili') return null
 		const bvid = url.searchParams.get('bvid')
+
 		if (!bvid) return null
 		const cidParam = url.searchParams.get('cid')
 		const parsedCid = cidParam ? Number(cidParam) : null
 		const cid = Number.isFinite(parsedCid) ? parsedCid : null
 		const uniqueKey = track.id
+
 		return {
 			id: -1,
 			uniqueKey,
@@ -53,6 +60,11 @@ interface PlayerState {
 	orpheusTrack: OrpheusTrack | null
 	internalTrack: Track | null
 	currentIndex: number
+	/**
+	 * 最近一次收到的播放状态。原生层没有读取它的接口，只能从启动起一直订阅；
+	 * usePlaybackState 在组件挂载后才开始收，会错过挂载前的状态，比如已经播完
+	 */
+	playbackState: PlaybackState
 
 	initialize: () => void
 	sync: () => Promise<void>
@@ -62,6 +74,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 	orpheusTrack: null,
 	internalTrack: null,
 	currentIndex: -1,
+	playbackState: PlaybackState.IDLE,
 
 	initialize: () => {
 		if (initialized) return
@@ -74,10 +87,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 		Orpheus.addListener('onQueueChanged', async () => {
 			await get().sync()
 		})
+		Orpheus.addListener('onPlaybackStateChanged', ({ state }) => {
+			set({ playbackState: state })
+		})
 	},
 
 	sync: async () => {
 		const revision = ++syncRevision
+
 		try {
 			const [currentTrack, currentIndex] = await Promise.all([
 				Orpheus.getCurrentTrack(),
@@ -92,6 +109,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
 			if (!currentTrack) {
 				set({ internalTrack: null })
+
 				return
 			}
 
@@ -103,24 +121,29 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
 				if (result.isErr()) {
 					const fallbackTrack = createFallbackTrack(currentTrack)
+
 					if (fallbackTrack) {
 						set({ internalTrack: fallbackTrack })
-						logger.warning('读取当前曲目信息失败，已使用播放器队列信息回退', {
-							trackId: currentTrack.id,
-							error: result.error,
+						logger.warning('player.track.queue_fallback', {
+							'track.id': currentTrack.id,
+							'error.message': result.error.message,
 						})
+
 						return
 					}
-					logger.warning('读取当前曲目信息失败，保留上一首曲目信息', {
-						trackId: currentTrack.id,
-						error: result.error,
+
+					logger.warning('player.track.lookup_failed', {
+						'track.id': currentTrack.id,
+						'error.message': result.error.message,
 					})
+
 					return
 				}
+
 				set({ internalTrack: result.value })
 			}
 		} catch (e) {
-			logger.warning('Failed to sync player state', { error: e })
+			logger.warning('player.state.sync_failed', {}, e)
 		}
 	},
 }))

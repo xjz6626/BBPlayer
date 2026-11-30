@@ -1,13 +1,18 @@
 import type { ExtractedPalette } from '@bbplayer/image-theme-colors'
 import ImageThemeColors from '@bbplayer/image-theme-colors'
-import { useIsPlaying } from '@bbplayer/orpheus'
+import { Orpheus, useIsPlaying } from '@bbplayer/orpheus'
 import { Computed, useObserveEffect } from '@legendapp/state/react'
 import { Canvas, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import { useImage } from 'expo-image'
-import { useObserve } from 'expo-observe'
 import { router, useIsFocused } from 'expo-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native'
+import {
+	AppState,
+	Platform,
+	StyleSheet,
+	useWindowDimensions,
+	View,
+} from 'react-native'
 import PagerView from 'react-native-pager-view'
 import { useTheme } from 'react-native-paper'
 import {
@@ -22,8 +27,17 @@ import {
 } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import {
+	SectionErrorBoundary,
+	SilentErrorBoundary,
+} from '@/components/error-boundary'
 import Lyrics from '@/features/player/components/lyrics/PlayerLyrics'
+import { PodcastSubtitles } from '@/features/player/components/lyrics/PodcastSubtitles'
 import { PlayerChaptersSheet } from '@/features/player/components/main/PlayerChaptersSheet'
+import {
+	PlayerCommentsCovered,
+	PlayerCommentsPane,
+} from '@/features/player/components/main/PlayerCommentsPane'
 import { PlayerHeader } from '@/features/player/components/main/PlayerHeader'
 import PlayerMainTab from '@/features/player/components/main/PlayerMainTab'
 import { PlayerFunctionalMenu } from '@/features/player/components/menu/PlayerFunctionalMenu'
@@ -33,8 +47,11 @@ import usePreventRemove from '@/hooks/router/usePreventRemove'
 import { playbackContextStore$ } from '@/hooks/stores/playbackContextStore'
 import useAppStore from '@/hooks/stores/useAppStore'
 import { usePlayerChaptersSheetStore } from '@/hooks/stores/usePlayerChaptersSheetStore'
+import { usePlayerCommentsPaneStore } from '@/hooks/stores/usePlayerCommentsPaneStore'
 import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStore'
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
+import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
+import { ProjectScope } from '@/types/core/scope'
 import { resolveBilibiliImageUrl, resolveTrackCover } from '@/utils/imageUrl'
 import log, { reportErrorToSentry } from '@/utils/log'
 
@@ -58,6 +75,7 @@ function usePageScrollHandler(
 		(event) => {
 			'worklet'
 			const { onPageScroll } = handlers
+
 			if (onPageScroll && event.eventName.endsWith('onPageScroll')) {
 				onPageScroll(event as unknown as PageScrollEvent, context)
 			}
@@ -69,43 +87,129 @@ function usePageScrollHandler(
 
 const logger = log.extend('App.Player')
 
+const PALETTE_CACHE_LIMIT = 8
+const paletteCache = new Map<string, ExtractedPalette>()
+
+function readCachedPalette(key: string) {
+	if (!key) return undefined
+
+	const cached = paletteCache.get(key)
+
+	if (!cached) return undefined
+
+	// 重新插入，维持 LRU 顺序。
+	paletteCache.delete(key)
+	paletteCache.set(key, cached)
+
+	return cached
+}
+
+function writeCachedPalette(key: string, palette: ExtractedPalette) {
+	if (!key) return
+
+	paletteCache.delete(key)
+	paletteCache.set(key, palette)
+
+	const oldest = paletteCache.keys().next()
+
+	if (paletteCache.size > PALETTE_CACHE_LIMIT && !oldest.done) {
+		paletteCache.delete(oldest.value)
+	}
+}
+
+const unmountChaptersSheet = () =>
+	usePlayerChaptersSheetStore.getState().unmount()
+
 export default function PlayerPage() {
 	const theme = useTheme()
 	const colors = theme.colors
 	const insets = useSafeAreaInsets()
 	const pagerRef = useRef<PagerView>(null)
 	const currentTrack = useCurrentTrack()
-	const { markInteractive } = useObserve()
+	const trackKey = currentTrack?.uniqueKey
 
-	useEffect(() => {
-		markInteractive()
-	}, [markInteractive])
+	const chaptersSheetMounted = usePlayerChaptersSheetStore(
+		(state) => state.isMounted,
+	)
+
 	const currentTrackCover = resolveBilibiliImageUrl(
 		currentTrack
 			? resolveTrackCover(currentTrack.uniqueKey, currentTrack.coverUrl)
 			: null,
 	)
+
 	const coverRef = useImage(currentTrackCover ?? '', {
 		onError: () => void 0,
 	})
+
 	const { width, height } = useWindowDimensions()
+	const { isTwoPane } = useResponsiveLayout()
 	const colorScheme = useResolvedColorScheme()
-	const playerBackgroundStyle = useAppStore(
-		(state) => state.settings.playerBackgroundStyle,
+
+	const pureWhiteBackground = useAppStore(
+		(state) => state.settings.pureWhiteBackground,
 	)
-	const isFluidBackground = playerBackgroundStyle === 'fluid'
+
+	// 旧版 md3 / streamer 等存量值也回落到普通渐变。
+	const isFluidBackground = useAppStore(
+		(state) =>
+			!state.settings.pureWhiteBackground &&
+			state.settings.playerBackgroundStyle === 'fluid',
+	)
+
 	const isFocused = useIsFocused()
 	const isPlaying = useIsPlaying()
 	const [palette, setPalette] = useState<ExtractedPalette | null>(null)
+
+	// 当前 ImageRef 对应的封面 URL。expo-image 在新图解码完成前会继续返回上一张图，
+	// 只有 ref 真正替换后才能认为新 URL 的封面已就绪。
+	const [loadedCoverUrl, setLoadedCoverUrl] = useState<string | null>(null)
+
+	useEffect(() => {
+		setLoadedCoverUrl(coverRef ? (currentTrackCover ?? null) : null)
+		// currentTrackCover 是有意省略的：它变化时 ImageRef 仍指向上一张封面，
+		// 若此时记录成新 URL，就会把上一首的提色结果缓存到新封面上。
+		// oxlint-disable-next-line react-hooks/exhaustive-deps
+	}, [coverRef])
+
 	const [isForeground, setIsForeground] = useState(
 		AppState.currentState === 'active',
 	)
+
 	const [isPreventingBack, setIsPreventingBack] = useState(true)
 
 	const [index, setIndex] = useState(0)
 
+	const bvid =
+		currentTrack?.source === 'bilibili'
+			? currentTrack.bilibiliMetadata.bvid
+			: undefined
+
+	// 宽屏右栏常驻歌词/字幕，评论面板只是临时覆盖在上面。
+	const suppressDesktopLyrics =
+		isFocused && isForeground && (isTwoPane || index === 1)
+
+	useEffect(() => {
+		if (Platform.OS !== 'android') return
+		void Orpheus.setDesktopLyricsSuppressed(suppressDesktopLyrics).catch(
+			(e) => {
+				logger.error('lyrics.overlay.hide_failed', {}, e)
+			},
+		)
+	}, [suppressDesktopLyrics])
+
+	useEffect(() => {
+		return () => {
+			if (Platform.OS !== 'android') return
+			void Orpheus.setDesktopLyricsSuppressed(false).catch((e) => {
+				logger.error('lyrics.overlay.restore_failed', {}, e)
+			})
+		}
+	}, [])
+
 	const dismissPlayer = () => {
 		setIsPreventingBack(false)
+
 		if (router.canGoBack()) {
 			router.back()
 		}
@@ -129,6 +233,7 @@ export default function PlayerPage() {
 
 	useEffect(() => {
 		const { ready, context } = playbackContextStore$.peek()
+
 		if (!isPreventingBack && ready && context === null) {
 			if (router.canGoBack()) router.back()
 			else router.replace('/')
@@ -136,10 +241,12 @@ export default function PlayerPage() {
 	}, [isPreventingBack])
 
 	const handleDismiss = () => {
-		if (index === 1) {
+		if (!isTwoPane && index === 1) {
 			pagerRef.current?.setPage(0)
+
 			return
 		}
+
 		dismissPlayer()
 	}
 
@@ -163,59 +270,84 @@ export default function PlayerPage() {
 		}
 	})
 
+	useEffect(() => {
+		if (isTwoPane) {
+			setIndex(0)
+			scrollX.set(0)
+		}
+	}, [isTwoPane, scrollX])
+
 	const [menuVisible, setMenuVisible] = useState(false)
 
 	const jumpTo = (key: string) => {
-		const targetIndex =
-			key === 'lyrics' &&
-			playbackContextStore$.context.mode.peek() !== 'podcast'
-				? 1
-				: 0
+		if (isTwoPane) return
+		const targetIndex = key === 'lyrics' ? 1 : 0
 		pagerRef.current?.setPage(targetIndex)
 	}
 
 	useEffect(() => {
+		if (!loadedCoverUrl || pureWhiteBackground) return
+
+		const cached = readCachedPalette(loadedCoverUrl)
+
+		if (cached) {
+			setPalette(cached)
+
+			return
+		}
+
 		if (!coverRef || !isForeground) return
 
 		let cancelled = false
 		// 加载新封面时保留当前配色；新结果到达后由对应背景做过渡。
 		ImageThemeColors.extractThemeColorAsync(coverRef)
 			.then((result) => {
-				if (!cancelled) setPalette(result ?? null)
+				if (cancelled) return
+
+				setPalette(result ?? null)
+
+				if (result) writeCachedPalette(loadedCoverUrl, result)
 			})
 			.catch((e) => {
 				if (cancelled) return
-				logger.error('提取封面图片主题色失败', e)
+				logger.error('player.theme.extract_failed', {}, e)
 				reportErrorToSentry(e, '提取封面图片主题色失败', 'App.Player')
 			})
+
 		return () => {
 			cancelled = true
 		}
-	}, [coverRef, currentTrackCover, isForeground])
+	}, [coverRef, loadedCoverUrl, isForeground, pureWhiteBackground])
 
 	const gradientMainColor = useSharedValue(colors.background)
+
 	const gradientColors = useDerivedValue(() => [
 		gradientMainColor.value,
 		colors.background,
 	])
+
 	useEffect(() => {
-		if (isFluidBackground) return
+		if (isFluidBackground || pureWhiteBackground) return
+
 		const topColor =
 			colorScheme === 'light'
 				? (palette?.lightMuted?.hex ?? palette?.muted?.hex ?? colors.background)
 				: (palette?.darkMuted?.hex ?? palette?.muted?.hex ?? colors.background)
+
 		gradientMainColor.set(
 			withTiming(topColor, {
 				duration: isForeground && isFocused ? 400 : 0,
 				easing: Easing.out(Easing.quad),
 			}),
 		)
+
 		return () => cancelAnimation(gradientMainColor)
 	}, [
 		palette,
 		colorScheme,
 		colors.background,
 		isFluidBackground,
+		pureWhiteBackground,
 		isForeground,
 		isFocused,
 		gradientMainColor,
@@ -229,25 +361,41 @@ export default function PlayerPage() {
 		}
 	}, [colorScheme])
 
-	usePreventRemove(isPreventingBack, () => {
+	// 这里拦截的是安卓的返回键。iOS 侧滑时 UIKit 已经先把页面移走，拦截的话页面会被加回来再关闭一次。
+	usePreventRemove(isPreventingBack && Platform.OS === 'android', () => {
 		if (menuVisible) {
 			setMenuVisible(false)
+
 			return
 		}
 
 		if (usePlayerChaptersSheetStore.getState().isOpen) {
 			void usePlayerChaptersSheetStore.getState().close()
+
 			return
 		}
 
 		if (usePlayerQueueSheetStore.getState().isOpen) {
 			void usePlayerQueueSheetStore.getState().close()
+
 			return
 		}
-		if (index === 1) {
+
+		const comments = usePlayerCommentsPaneStore.getState()
+
+		if (isTwoPane && comments.isOpen) {
+			if (comments.replyId !== null) comments.closeReply()
+			else comments.close()
+
+			return
+		}
+
+		if (!isTwoPane && index === 1) {
 			pagerRef.current?.setPage(0)
+
 			return
 		}
+
 		handleDismiss()
 	})
 
@@ -261,21 +409,41 @@ export default function PlayerPage() {
 	})
 
 	return (
-		<View style={styles.fullScreen}>
+		<View style={[styles.fullScreen, { backgroundColor: colors.background }]}>
 			<View style={styles.fullScreen}>
 				{isFluidBackground && (
-					<FluidBackground
-						palette={palette}
-						fallbackColor={colors.background}
-						colorScheme={colorScheme === 'light' ? 'light' : 'dark'}
-						paused={!isFocused || !isPlaying}
-					/>
+					<SilentErrorBoundary
+						name='player.fluid_background'
+						scope={ProjectScope.Player}
+						resetKeys={[trackKey]}
+					>
+						<FluidBackground
+							palette={palette}
+							fallbackColor={colors.background}
+							colorScheme={colorScheme === 'light' ? 'light' : 'dark'}
+							paused={!isFocused || !isPlaying}
+						/>
+					</SilentErrorBoundary>
 				)}
-				<Canvas
-					style={StyleSheet.absoluteFill}
-					pointerEvents='none'
-				>
-					{!isFluidBackground && (
+				{!pureWhiteBackground && (
+					<Canvas
+						style={StyleSheet.absoluteFill}
+						pointerEvents='none'
+					>
+						{!isFluidBackground && (
+							<Rect
+								x={0}
+								y={0}
+								width={width}
+								height={height}
+							>
+								<LinearGradient
+									start={vec(0, 0)}
+									end={vec(0, height)}
+									colors={gradientColors}
+								/>
+							</Rect>
+						)}
 						<Rect
 							x={0}
 							y={0}
@@ -284,24 +452,12 @@ export default function PlayerPage() {
 						>
 							<LinearGradient
 								start={vec(0, 0)}
-								end={vec(0, height)}
-								colors={gradientColors}
+								end={scrimEndVec}
+								colors={scrimColors}
 							/>
 						</Rect>
-					)}
-					<Rect
-						x={0}
-						y={0}
-						width={width}
-						height={height}
-					>
-						<LinearGradient
-							start={vec(0, 0)}
-							end={scrimEndVec}
-							colors={scrimColors}
-						/>
-					</Rect>
-				</Canvas>
+					</Canvas>
+				)}
 
 				<View
 					style={[
@@ -321,60 +477,103 @@ export default function PlayerPage() {
 							<PlayerHeader
 								onMorePress={() => setMenuVisible(true)}
 								onBack={handleDismiss}
-								index={
-									playbackContextStore$.context.mode.get() === 'podcast'
-										? 0
-										: index
-								}
+								index={index}
 								scrollX={scrollX}
 							/>
 						</Computed>
 						<Computed>
-							<AnimatedPagerView
-								key={
+							{() => {
+								const podcast =
 									playbackContextStore$.context.mode.get() === 'podcast'
-										? 'podcast'
-										: 'music'
-								}
-								scrollEnabled={
-									playbackContextStore$.context.mode.get() !== 'podcast'
-								}
-								ref={pagerRef}
-								style={styles.tabView}
-								initialPage={0}
-								onPageScroll={pageScrollHandler}
-								onPageSelected={(e) => setIndex(e.nativeEvent.position)}
-							>
-								{[
-									<View
-										key='main'
-										style={styles.tabView}
+
+								const main = (
+									<PlayerMainTab
+										embedded={isTwoPane}
+										jumpTo={jumpTo}
+										imageRef={coverRef}
+										onPresent={() => {}}
+									/>
+								)
+
+								const reader = (
+									<SectionErrorBoundary
+										name={podcast ? 'player.subtitles' : 'player.lyrics'}
+										scope={ProjectScope.Player}
+										resetKeys={[trackKey]}
+										title={podcast ? '字幕显示出错了' : '歌词显示出错了'}
 									>
-										<PlayerMainTab
-											jumpTo={jumpTo}
-											imageRef={coverRef}
-											onPresent={() => {}}
-										/>
-									</View>,
-									...(playbackContextStore$.context.mode.get() === 'podcast'
-										? []
-										: [
-												<View
-													key='lyrics'
-													style={styles.tabView}
-												>
-													<Lyrics
-														currentIndex={index}
-														onPressBackground={() => jumpTo('main')}
-													/>
-												</View>,
-											]),
-								]}
-							</AnimatedPagerView>
+										{podcast ? (
+											<PodcastSubtitles
+												active={(isTwoPane || index === 1) && isFocused}
+												embedded={isTwoPane}
+											/>
+										) : (
+											<Lyrics
+												currentIndex={isTwoPane ? 1 : index}
+												embedded={isTwoPane}
+												onPressBackground={
+													isTwoPane ? undefined : () => jumpTo('main')
+												}
+											/>
+										)}
+									</SectionErrorBoundary>
+								)
+
+								return isTwoPane ? (
+									<View
+										style={styles.widePlayer}
+										testID='player-two-pane'
+										collapsable={false}
+									>
+										<View style={styles.playbackPane}>{main}</View>
+										<View
+											style={[
+												styles.readerPane,
+												{ borderLeftColor: colors.outlineVariant },
+											]}
+										>
+											<PlayerCommentsCovered>{reader}</PlayerCommentsCovered>
+											<PlayerCommentsPane bvid={bvid} />
+										</View>
+									</View>
+								) : (
+									<AnimatedPagerView
+										key={podcast ? 'podcast' : 'music'}
+										ref={pagerRef}
+										style={styles.tabView}
+										initialPage={index}
+										onPageScroll={pageScrollHandler}
+										onPageSelected={(e) => setIndex(e.nativeEvent.position)}
+									>
+										<View
+											key='main'
+											style={styles.tabView}
+										>
+											{main}
+										</View>
+										<View
+											key='lyrics'
+											style={styles.tabView}
+										>
+											{reader}
+										</View>
+									</AnimatedPagerView>
+								)
+							}}
 						</Computed>
 					</View>
 
-					<PlayerChaptersSheet />
+					{chaptersSheetMounted && (
+						<SilentErrorBoundary
+							name='player.chapters'
+							scope={ProjectScope.Player}
+							resetKeys={[trackKey]}
+							// 首次渲染就失败时挂载 effect 不会执行，要在这里结束 open() 的挂载等待
+							onError={unmountChaptersSheet}
+						>
+							<PlayerChaptersSheet />
+						</SilentErrorBoundary>
+					)}
 					<PlayerFunctionalMenu
 						menuVisible={menuVisible}
 						setMenuVisible={setMenuVisible}
@@ -394,6 +593,21 @@ const styles = StyleSheet.create({
 	},
 	innerContainer: {
 		flex: 1,
+	},
+	widePlayer: {
+		flex: 1,
+		minHeight: 0,
+		width: '100%',
+		alignSelf: 'center',
+		flexDirection: 'row',
+		paddingBottom: 8,
+	},
+	playbackPane: { width: '42%', minHeight: 0 },
+	readerPane: {
+		flex: 1,
+		minWidth: 0,
+		borderLeftWidth: StyleSheet.hairlineWidth,
+		paddingHorizontal: 24,
 	},
 	tabView: {
 		flex: 1,

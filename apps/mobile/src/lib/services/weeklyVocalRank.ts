@@ -58,21 +58,27 @@ const getNextSundayNoon = (now = new Date()) => {
 	const daysUntilSunday = (7 - now.getDay()) % 7
 	next.setDate(now.getDate() + daysUntilSunday)
 	next.setHours(12, 0, 0, 0)
+
 	if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 7)
+
 	return next.getTime()
 }
 
 const readCache = () => {
 	try {
 		const raw = storage.getString('weekly-vocal-rank-cache')
+
 		if (!raw) return undefined
+		// SAFETY: This key is written by writeCache and its version is checked below.
 		const cache = JSON.parse(raw) as WeeklyRankCache
+
 		if (
 			cache.version !== WEEKLY_RANK_CACHE_VERSION ||
 			cache.expiresAt <= Date.now()
 		) {
 			return undefined
 		}
+
 		return cache.data
 	} catch {
 		return undefined
@@ -96,10 +102,12 @@ export const clearWeeklyVocalRankCache = () => {
 
 const createSection = (sections: WeeklyRankSection[], title: string) => {
 	let section = sections.find((item) => item.title === title)
+
 	if (!section) {
 		section = { title, entries: [] }
 		sections.push(section)
 	}
+
 	return section
 }
 
@@ -115,6 +123,7 @@ const orderSections = (sections: WeeklyRankSection[]) => {
 		} else if (section.title === 'OP/ED') {
 			for (const entry of section.entries) {
 				if (entry.type === 'op') opEntries.push({ ...entry, section: 'OP' })
+
 				if (entry.type === 'ed') edEntries.push({ ...entry, section: 'ED' })
 			}
 		} else {
@@ -139,13 +148,16 @@ export const parseWeeklyRankComment = (
 
 	for (const rawLine of reply.content.message.split(/\r?\n/)) {
 		const line = rawLine.trim()
+
 		if (!line) continue
 
 		const sectionMatch = line.match(SECTION_RE)
+
 		if (sectionMatch?.[1]) {
 			currentSection = createSection(sections, sectionMatch[1])
 			continue
 		}
+
 		if (!currentSection) continue
 
 		const superHitMatch = line.match(SUPER_HIT_LINE_RE)
@@ -196,15 +208,18 @@ const enrichEntries = async (
 			sections.flatMap((section) => section.entries.map((entry) => entry.bvid)),
 		),
 	)
+
 	const detailMap = new Map<string, BilibiliVideoDetails>()
 
 	for (let index = 0; index < bvids.length; index += DETAIL_CONCURRENCY) {
 		const batch = bvids.slice(index, index + DETAIL_CONCURRENCY)
+
 		const results = await Promise.allSettled(
 			batch.map((bvid) =>
 				returnOrThrowAsync(bilibiliApi.getVideoDetails({ bvid, signal })),
 			),
 		)
+
 		results.forEach((result, resultIndex) => {
 			if (result.status === 'fulfilled') {
 				detailMap.set(batch[resultIndex], result.value)
@@ -216,6 +231,7 @@ const enrichEntries = async (
 		...section,
 		entries: section.entries.map((entry) => {
 			const detail = detailMap.get(entry.bvid)
+
 			return detail ? { ...entry, title: detail.title, detail } : entry
 		}),
 	}))
@@ -230,6 +246,7 @@ export const getLatestWeeklyVocalRank = async ({
 } = {}): Promise<WeeklyRankData> => {
 	if (!force) {
 		const cached = readCache()
+
 		if (cached) return cached
 	}
 
@@ -241,30 +258,37 @@ export const getLatestWeeklyVocalRank = async ({
 			signal,
 		}),
 	)
+
 	const source = uploaded.list.vlist.find((item) =>
 		WEEKLY_TITLE_RE.test(item.title),
 	)
+
 	if (!source) throw new Error('没有找到周刊投稿')
 
 	const comments = await returnOrThrowAsync(
 		bilibiliApi.getComments({ bvid: source.bvid, next: 0, mode: 2, signal }),
 	)
+
 	const replies = [
 		...(comments.top.upper ? [comments.top.upper] : []),
 		...(comments.replies ?? []),
 	]
+
 	const rankReply = replies.find(
 		(reply) =>
 			reply.content.message.includes('【主榜】') &&
 			/BV[0-9A-Za-z]+/.test(reply.content.message),
 	)
+
 	if (!rankReply) throw new Error('没有找到榜单评论')
 
 	const sections = await enrichEntries(
 		parseWeeklyRankComment(rankReply),
 		signal,
 	)
+
 	const issue = source.title.match(WEEKLY_TITLE_RE)?.[1]
+
 	const data: WeeklyRankData = {
 		video: {
 			aid: source.aid,
@@ -278,6 +302,8 @@ export const getLatestWeeklyVocalRank = async ({
 		sections,
 		total: sections.reduce((sum, section) => sum + section.entries.length, 0),
 	}
+
 	writeCache(data)
+
 	return data
 }
