@@ -26,18 +26,20 @@ const withAbiFilters = (config, { abiFilters = ['arm64-v8a'] } = {}) => {
 	// Set build.gradle ndk.abiFilters
 	config = withAppBuildGradle(config, (config) => {
 		const abiFiltersString = abiFilters.map((abi) => `"${abi}"`).join(', ')
+		const defaultConfig = /^(\s*defaultConfig\s*\{)[ \t]*$/m
 
-		// Add ndk abiFilters to defaultConfig
-		if (config.modResults.contents.includes('defaultConfig {')) {
-			config.modResults.contents = config.modResults.contents.replace(
-				/(defaultConfig\s*\{[^}]*versionName\s+[^}]*)/,
-				`$1
-        
+		if (!defaultConfig.test(config.modResults.contents)) {
+			throw new Error('Could not find defaultConfig in Android app/build.gradle.')
+		}
+
+		// Insert at the block opening, before fields that may interpolate Groovy expressions.
+		config.modResults.contents = config.modResults.contents.replace(
+			defaultConfig,
+			`$1
         ndk {
             abiFilters ${abiFiltersString}
         }`,
-			)
-		}
+		)
 
 		return config
 	})
