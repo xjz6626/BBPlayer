@@ -8,6 +8,8 @@ import ActivityIndicator from '@/components/common/ActivityIndicator'
 import ThemedRefreshControl, {
 	ThemedRefreshIndicator,
 } from '@/components/theme/ThemedRefreshControl'
+import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
+import { usePlaylistMenu } from '@/features/playlist/remote/hooks/usePlaylistMenu'
 import { useRemotePlaylist } from '@/features/playlist/remote/hooks/useRemotePlaylist'
 import {
 	useWeeklyVocalRank,
@@ -32,6 +34,7 @@ export default function WeeklyRankPage() {
 	const [refreshing, setRefreshing] = useState(false)
 	const { data, isPending, isError, error } = useWeeklyVocalRank()
 	const { playTrack } = useRemotePlaylist()
+	const trackMenuItems = usePlaylistMenu(playTrack)
 
 	const tracks = useMemo(
 		() =>
@@ -195,15 +198,26 @@ export default function WeeklyRankPage() {
 									<Text variant='titleMedium'>{item.label}</Text>
 								</View>
 							)}
-							right={() =>
-								item.detail?.pic ? (
-									<Image
-										source={item.detail.pic}
-										style={styles.itemCover}
-										contentFit='cover'
-									/>
-								) : null
-							}
+							right={() => (
+								<View style={styles.itemActions}>
+									{item.detail?.pic ? (
+										<Image
+											source={item.detail.pic}
+											style={styles.itemCover}
+											contentFit='cover'
+										/>
+									) : null}
+									{item.detail ? (
+										<TrackMenuButton
+											menuItems={trackMenuItems(
+												mapBilibiliVideoDetailsToTrack(item.detail),
+											)}
+											accessibilityLabel={`${item.title}的歌曲菜单`}
+											testID={`weekly-rank-menu-${item.id}`}
+										/>
+									) : null}
+								</View>
+							)}
 							onPress={() => playEntry(item)}
 						/>
 					)}
@@ -247,6 +261,10 @@ const styles = StyleSheet.create({
 		width: 48,
 		alignItems: 'center',
 		justifyContent: 'center',
+	},
+	itemActions: {
+		flexDirection: 'row',
+		alignItems: 'center',
 	},
 	itemCover: {
 		width: 80,

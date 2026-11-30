@@ -82,6 +82,8 @@ interface BilibiliVideoDetails {
 	bvid: string
 	tid?: number
 	tname?: string
+	tid_v2?: number
+	tname_v2?: string
 	title: string
 	pic: string
 	pubdate: number

@@ -38,6 +38,8 @@ import SearchSuggestions, {
 	type SearchHistoryItem,
 } from '@/features/home/SearchSuggestions'
 import { SyncFailuresSheet } from '@/features/playlist/local/components/SyncFailuresSheet'
+import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
+import { usePlaylistMenu } from '@/features/playlist/remote/hooks/usePlaylistMenu'
 import { useRemotePlaylist } from '@/features/playlist/remote/hooks/useRemotePlaylist'
 import { useBilibiliMusicRecommendations } from '@/hooks/queries/bilibili/recommendation'
 import { usePersonalInformation } from '@/hooks/queries/bilibili/user'
@@ -127,6 +129,7 @@ function HomePage() {
 	const { data: recentPlaylists } = useRecentPlaylists()
 	const { data: recommendationData } = useBilibiliMusicRecommendations()
 	const { playTrack } = useRemotePlaylist()
+	const trackMenuItems = usePlaylistMenu(playTrack)
 
 	const recommendations = useMemo(() => {
 		const items = recommendationData?.pages.flat() ?? []
@@ -641,53 +644,70 @@ function HomePage() {
 									showsHorizontalScrollIndicator={false}
 									contentContainerStyle={styles.recommendationScrollContent}
 								>
-									{recommendations.map((item) => (
-										<Touchable
-											androidRipple={{}}
-											key={item.detail.bvid}
-											style={styles.recommendationCard}
-											onPress={() =>
-												void playTrack(
-													mapBilibiliVideoDetailsToTrack(item.detail),
-												)
-											}
-										>
-											<Image
-												source={item.detail.pic}
-												style={styles.recommendationCover}
-												contentFit='cover'
-											/>
-											{item.badges.length > 0 && (
-												<View style={styles.badgeRow}>
-													{item.badges.map((badge) => (
-														<View
-															key={badge}
-															style={[
-																styles.badge,
-																{ backgroundColor: colors.primaryContainer },
-															]}
-														>
-															<Text variant='labelSmall'>{badge}</Text>
+									{recommendations.map((item) => {
+										const track = mapBilibiliVideoDetailsToTrack(item.detail)
+
+										return (
+											<View
+												key={item.detail.bvid}
+												style={styles.recommendationCard}
+											>
+												<Touchable
+													androidRipple={{}}
+													onPress={() => void playTrack(track)}
+												>
+													<Image
+														source={item.detail.pic}
+														style={styles.recommendationCover}
+														contentFit='cover'
+													/>
+													{item.badges.length > 0 && (
+														<View style={styles.badgeRow}>
+															{item.badges.map((badge) => (
+																<View
+																	key={badge}
+																	style={[
+																		styles.badge,
+																		{
+																			backgroundColor: colors.primaryContainer,
+																		},
+																	]}
+																>
+																	<Text variant='labelSmall'>{badge}</Text>
+																</View>
+															))}
 														</View>
-													))}
+													)}
+													<Text
+														variant='labelLarge'
+														numberOfLines={2}
+														style={styles.recommendationTitle}
+													>
+														{item.detail.title}
+													</Text>
+													<Text
+														variant='bodySmall'
+														numberOfLines={1}
+														style={{ color: colors.onSurfaceVariant }}
+													>
+														{item.detail.owner.name}
+													</Text>
+												</Touchable>
+												<View
+													style={[
+														styles.recommendationMenu,
+														{ backgroundColor: colors.surface },
+													]}
+												>
+													<TrackMenuButton
+														menuItems={trackMenuItems(track)}
+														accessibilityLabel={`${track.title}的歌曲菜单`}
+														testID={`recommendation-menu-${item.detail.bvid}`}
+													/>
 												</View>
-											)}
-											<Text
-												variant='labelLarge'
-												numberOfLines={2}
-												style={styles.recommendationTitle}
-											>
-												{item.detail.title}
-											</Text>
-											<Text
-												variant='bodySmall'
-												numberOfLines={1}
-												style={{ color: colors.onSurfaceVariant }}
-											>
-												{item.detail.owner.name}
-											</Text>
-										</Touchable>
-									))}
+											</View>
+										)
+									})}
 								</ScrollView>
 							</View>
 						)}
@@ -860,6 +880,12 @@ const styles = StyleSheet.create({
 	},
 	recommendationCard: {
 		width: 220,
+	},
+	recommendationMenu: {
+		position: 'absolute',
+		top: 4,
+		right: 4,
+		borderRadius: 24,
 	},
 	recommendationCover: {
 		width: 220,

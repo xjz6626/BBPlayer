@@ -1,5 +1,5 @@
-import { type as arkType } from 'arktype'
 import type { Span } from '@sentry/react-native'
+import { type as arkType } from 'arktype'
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
 import { err, ok, ResultAsync, type Result } from 'neverthrow'
@@ -18,6 +18,7 @@ const nightlyManifest = arkType({
 })
 
 const UPDATE_PREFETCH_KEY = 'update-manifest'
+const UPDATE_REQUEST_TIMEOUT_MS = 15_000
 
 export interface ReleaseInfo {
 	buildCommit?: string
@@ -48,6 +49,15 @@ interface UpdateSourceConfig {
 	updateRepository?: string
 }
 
+interface UpdateCheckOptions {
+	forceRefresh?: boolean
+}
+
+type UpdateManifestHeaders = {
+	Accept: string
+	prefetchKey?: string
+}
+
 const getUpdateSourceConfig = (): UpdateSourceConfig => {
 	const extra = Constants?.expoConfig?.extra as UpdateSourceConfig | undefined
 
@@ -58,7 +68,10 @@ export function registerUpdatePrefetch(): void {
 	const manifestUrl = getManifestUrl()
 
 	if (!manifestUrl) return
-	void prefetchOnAppStart(manifestUrl, { prefetchKey: UPDATE_PREFETCH_KEY })
+	void prefetchOnAppStart(manifestUrl, {
+		prefetchKey: UPDATE_PREFETCH_KEY,
+		timeoutMs: UPDATE_REQUEST_TIMEOUT_MS,
+	})
 }
 
 const getManifestUrl = (): string | undefined => {
@@ -96,16 +109,22 @@ export const compareSemver = (a: string, b: string): number => {
 	return 0
 }
 
-export function fetchLatestRelease(): ResultAsync<ReleaseInfo, Error> {
+export function fetchLatestRelease(
+	options: UpdateCheckOptions = {},
+): ResultAsync<ReleaseInfo, Error> {
 	return traceOperationResult(
 		{ name: 'update.check', op: 'task' },
-		(span) => new ResultAsync(fetchLatestReleaseImpl(span)),
+		(span) => new ResultAsync(fetchLatestReleaseImpl(span, options)),
 	)
 }
 
 async function fetchLatestReleaseImpl(
 	span: Span,
+	options: UpdateCheckOptions,
 ): Promise<Result<ReleaseInfo, Error>> {
+	const controller = new AbortController()
+	let timeoutId: ReturnType<typeof setTimeout> | undefined
+
 	try {
 		const manifestUrl = getManifestUrl()
 
@@ -113,47 +132,79 @@ async function fetchLatestReleaseImpl(
 			return err(new Error('未在 app.config 中配置更新渠道 updateManifestUrl'))
 		}
 
-		const res = await traceSpan(
-			span,
-			{ name: 'GET update-manifest', op: 'http.client' },
-			() =>
-				fetch(manifestUrl, {
-					cache: 'no-store',
-					headers: {
-						prefetchKey: UPDATE_PREFETCH_KEY,
-						Accept: 'application/json',
-					},
-				}),
-		)
+		// 等待已有原生预取时，单独取消本次请求不一定会结束等待。
+		const timeout = new Promise<never>((_, reject) => {
+			timeoutId = setTimeout(() => {
+				reject(new Error('检查更新超时，请检查网络后重试'))
+				controller.abort()
+			}, UPDATE_REQUEST_TIMEOUT_MS)
+		})
 
-		if (!res.ok) {
-			return err(new Error(`拉取更新信息: ${res.status} ${res.statusText}`))
-		}
-
-		const releaseInfo = nightlyManifest(await res.json())
-
-		if (releaseInfo instanceof arkType.errors || Object.keys(releaseInfo.downloads.android).length === 0) {
-			return err(new Error('Nightly 更新清单格式错误'))
-		}
+		const releaseInfo = await Promise.race([
+			fetchReleaseManifest(manifestUrl, span, options, controller.signal),
+			timeout,
+		])
 
 		return ok(releaseInfo)
 	} catch (e) {
 		return err(e instanceof Error ? e : new Error(String(e)))
+	} finally {
+		if (timeoutId !== undefined) clearTimeout(timeoutId)
 	}
+}
+
+async function fetchReleaseManifest(
+	manifestUrl: string,
+	span: Span,
+	options: UpdateCheckOptions,
+	signal: AbortSignal,
+): Promise<ReleaseInfo> {
+	const headers: UpdateManifestHeaders = { Accept: 'application/json' }
+
+	if (!options.forceRefresh) headers.prefetchKey = UPDATE_PREFETCH_KEY
+
+	const res = await traceSpan(
+		span,
+		{ name: 'GET update-manifest', op: 'http.client' },
+		() =>
+			fetch(manifestUrl, {
+				cache: 'no-store',
+				signal,
+				timeoutMs: UPDATE_REQUEST_TIMEOUT_MS,
+				headers,
+			}),
+	)
+
+	if (!res.ok) {
+		throw new Error(`拉取更新信息: ${res.status} ${res.statusText}`)
+	}
+
+	const releaseInfo = nightlyManifest(await res.json())
+
+	if (
+		releaseInfo instanceof arkType.errors ||
+		Object.keys(releaseInfo.downloads.android).length === 0
+	) {
+		throw new Error('Nightly 更新清单格式错误')
+	}
+
+	return releaseInfo
 }
 
 /**
  * 检查是否有新版本
  * @returns 如果没有新的版本，返回的 update 为 null
  */
-export async function checkForAppUpdate(): Promise<
+export async function checkForAppUpdate(
+	options: UpdateCheckOptions = {},
+): Promise<
 	Result<{ update: ReleaseInfo | null; currentVersion: string }, Error>
 > {
 	const currentVersion = normalizeVersion(
 		Application.nativeApplicationVersion ?? '0.0.0',
 	)
 
-	const latest = await fetchLatestRelease()
+	const latest = await fetchLatestRelease(options)
 
 	if (latest.isErr()) return err(latest.error)
 	const info = latest.value

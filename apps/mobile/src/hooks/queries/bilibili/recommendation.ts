@@ -1,10 +1,18 @@
 import useAppStore from '@/hooks/stores/useAppStore'
 import { useTracedInfiniteQuery } from '@/hooks/utils/useTracedQuery'
-import { getBilibiliMusicRecommendations } from '@/lib/services/bilibiliRecommendations'
+import {
+	getBilibiliMusicRecommendations,
+	MUSIC_RECOMMENDATION_FILTER_VERSION,
+} from '@/lib/services/bilibiliRecommendations'
 
 export const recommendationQueryKeys = {
 	all: ['bilibili', 'recommendation'] as const,
-	music: () => [...recommendationQueryKeys.all, 'music'] as const,
+	music: () =>
+		[
+			...recommendationQueryKeys.all,
+			'music',
+			MUSIC_RECOMMENDATION_FILTER_VERSION,
+		] as const,
 }
 
 export const useBilibiliMusicRecommendations = () => {

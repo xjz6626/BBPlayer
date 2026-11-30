@@ -56,16 +56,18 @@ export default function GeneralSettingsPage() {
 	)
 
 	const [isCheckingForUpdate, setIsCheckingForUpdate] = useState(false)
+	const isCheckingForUpdateRef = useRef(false)
 
 	const handleCheckForUpdate = async () => {
+		if (isCheckingForUpdateRef.current) return
+		isCheckingForUpdateRef.current = true
 		setIsCheckingForUpdate(true)
 
 		try {
-			const result = await checkForAppUpdate()
+			const result = await checkForAppUpdate({ forceRefresh: true })
 
 			if (result.isErr()) {
 				toast.error('检查更新失败', { description: result.error.message })
-				setIsCheckingForUpdate(false)
 
 				return
 			}
@@ -83,9 +85,10 @@ export default function GeneralSettingsPage() {
 			}
 		} catch (e) {
 			toast.error('检查更新时发生未知错误', { description: String(e) })
+		} finally {
+			isCheckingForUpdateRef.current = false
+			setIsCheckingForUpdate(false)
 		}
-
-		setIsCheckingForUpdate(false)
 	}
 
 	const [isSharing, setIsSharing] = useState(false)
@@ -178,6 +181,11 @@ export default function GeneralSettingsPage() {
 						icon='update'
 						size={20}
 						loading={isCheckingForUpdate}
+						disabled={isCheckingForUpdate}
+						accessibilityLabel={
+							isCheckingForUpdate ? '正在检查更新' : '检查更新'
+						}
+						testID='check-app-update'
 						onPress={handleCheckForUpdate}
 					/>
 				</View>
