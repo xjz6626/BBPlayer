@@ -594,6 +594,31 @@ function HomePage() {
 										</Text>
 									</Touchable>
 								)}
+								{Platform.OS === 'android' && (
+									<Touchable
+										androidRipple={{}}
+										testID='home-youtube-music'
+										style={[
+											styles.quickAccessCard,
+											{ backgroundColor: colors.surfaceVariant },
+										]}
+										onPress={() => router.push('/youtube-music')}
+									>
+										<View style={styles.quickAccessIcon}>
+											<Icon
+												source='youtube'
+												size={32}
+												color={colors.onSurfaceVariant}
+											/>
+										</View>
+										<Text
+											variant='labelMedium'
+											style={styles.quickAccessText}
+										>
+											YouTube Music
+										</Text>
+									</Touchable>
+								)}
 
 								{hasBilibiliCookie() && (
 									<Touchable

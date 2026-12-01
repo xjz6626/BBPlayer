@@ -538,13 +538,17 @@ class OrpheusMusicService : MediaLibraryService() {
     private fun onAudioFormatChanged(@Suppress("UNUSED_PARAMETER") format: Format) {
         serviceHandler.post {
             val uri = player?.currentMediaItem?.localConfiguration?.uri ?: return@post
-            if (!DownloadUtil.isBilibiliUri(uri)) return@post
+            if (!DownloadUtil.isBilibiliUri(uri) && !(uri.scheme == "orpheus" && uri.host == "youtube")) return@post
             broadcastAudioQuality(currentAudioQualityInfo(uri))
         }
     }
 
     private fun currentAudioQualityInfo(uri: android.net.Uri): AudioQualityInfo {
         val uriString = uri.toString()
+        if (uri.scheme == "orpheus" && uri.host == "youtube") {
+            return AudioQualityStore.get(uriString, "standard")
+                ?: AudioQualityInfo("standard", "unknown", null, null, null, false, false)
+        }
         if (!DownloadUtil.isBilibiliUri(uri)) {
             val preferred = AudioQualityStore.normalizePreference(GeneralStorage.getPreferredAudioQuality())
             return AudioQualityInfo(preferred, AudioQualityStore.KIND_LOCAL, null, null, null, false, false)

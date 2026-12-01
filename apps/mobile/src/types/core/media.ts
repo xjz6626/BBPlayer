@@ -3,7 +3,7 @@ export interface Artist {
 	name: string
 	avatarUrl?: string | null
 	signature?: string | null
-	source: 'bilibili' | 'local'
+	source: 'bilibili' | 'local' | 'youtube'
 	remoteId?: string | null
 	createdAt: Date
 	updatedAt: Date
@@ -21,7 +21,7 @@ interface BaseTrack {
 	title: string
 	artist: Artist | null
 	coverUrl: string | null
-	source: 'bilibili' | 'local'
+	source: 'bilibili' | 'local' | 'youtube'
 	createdAt: Date
 	duration: number // 歌曲时长，单位：秒
 	updatedAt: Date
@@ -62,7 +62,14 @@ export interface LocalTrack extends BaseTrack {
 	}
 }
 
-export type Track = BilibiliTrack | LocalTrack
+export interface YouTubeTrack extends BaseTrack {
+	source: 'youtube'
+	youtubeMetadata: {
+		videoId: string
+	}
+}
+
+export type Track = BilibiliTrack | LocalTrack | YouTubeTrack
 
 export type PlaylistPlayerPreference = 'inherit' | 'music' | 'podcast'
 

@@ -155,6 +155,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 			],
 		},
 		plugins: [
+			'./expo-plugins/withYouTubeDesugaring',
 			'./expo-plugins/withProductionDebugSigning',
 			'./expo-plugins/withKotlinSerialization',
 			// './expo-plugins/withAndroidPlugin',
@@ -251,6 +252,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 # --- 来自 Lyricon ---
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**
 -dontwarn org.jaudiotagger.**
 -keep class org.jaudiotagger.** { *; }
 -keep class expo.modules.kotlin.services.FilePermissionService$** { *; }

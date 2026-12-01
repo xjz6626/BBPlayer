@@ -212,6 +212,10 @@ export function getInternalPlayUri(track: Track) {
 		return track.localMetadata.localPath
 	}
 
+	if (track.source === 'youtube') {
+		return `orpheus://youtube?videoId=${encodeURIComponent(track.youtubeMetadata.videoId)}`
+	}
+
 	return undefined
 }
 

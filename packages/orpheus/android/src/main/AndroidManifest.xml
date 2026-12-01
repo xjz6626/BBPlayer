@@ -29,6 +29,8 @@
     </queries>
 
     <application>
+        <activity android:name=".youtube.YouTubeLoginActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <meta-data android:name="lyricon_module" android:value="true" />
         <meta-data android:name="lyricon_module_author" android:value="Roitium" />
         <meta-data android:name="lyricon_module_description" android:value="感谢使用 BBPlayer 喵！" />

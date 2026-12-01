@@ -40,6 +40,27 @@ export interface Track {
 	duration?: number
 }
 
+export interface YouTubeMusicSong {
+	videoId: string
+	title: string
+	artistName: string
+	artistUrl: string
+	coverUrl: string | null
+	duration: number
+}
+
+export interface YouTubeMusicPage {
+	items: YouTubeMusicSong[]
+	continuation: string | null
+}
+
+export interface YouTubeMusicAccount {
+	revision: string
+	name: string
+	handle: string | null
+	avatarUrl: string | null
+}
+
 export interface TrackAudioEffectProfile {
 	/** 单曲相对增益，单位为 dB；Android 原生端限制在 -12 到 +6。 */
 	volumeDb: number
@@ -298,6 +319,19 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	getAdjacentTracks(): Promise<{ previous: Track | null; next: Track | null }>
 	/** 保存原生 Bilibili 网络请求使用的 Cookie。 */
 	setBilibiliCookie(cookie: string): void
+	searchYouTubeMusicJson(
+		query: string,
+		continuation: string | null,
+	): Promise<string>
+	getYouTubeMusicAccountJson(): Promise<string>
+	loginYouTubeMusic(): Promise<boolean>
+	importYouTubeMusicSessionJson(input: string): Promise<void>
+	logoutYouTubeMusic(): Promise<void>
+	requestYouTubeMusicJson(
+		endpoint: string,
+		body: string,
+		subscriptions: boolean,
+	): Promise<string>
 	/**
 	 * 开始或恢复播放。
 	 *
@@ -621,7 +655,10 @@ const NativeModuleInstance = requireNativeModule<NativeOrpheusModule>('Orpheus')
 
 type PublicOrpheusModule = Omit<
 	NativeOrpheusModule,
-	'setLyricsInternal' | 'getQueueJsonInternal' | 'addToEndJsonInternal'
+	| 'setLyricsInternal'
+	| 'getQueueJsonInternal'
+	| 'addToEndJsonInternal'
+	| 'searchYouTubeMusicJson'
 > & {
 	/**
 	 * 将已解析歌词提交给原生消费者。
@@ -630,12 +667,29 @@ type PublicOrpheusModule = Omit<
 	 * 可以只更新指定目标。
 	 */
 	setLyrics(data: LyricsData, consumers?: LyricConsumer[]): Promise<void>
+	searchYouTubeMusic(
+		query: string,
+		continuation?: string | null,
+	): Promise<YouTubeMusicPage>
 }
 
 /**
  * Orpheus 模块的包装对象，提供更好的类型支持和便捷方法。
  */
 export const Orpheus = NativeModuleInstance as unknown as PublicOrpheusModule
+
+Orpheus.searchYouTubeMusic = async (query, continuation = null) => {
+	if (Platform.OS !== 'android')
+		throw new Error('YouTube Music 暂仅支持 Android')
+
+	const page = await NativeModuleInstance.searchYouTubeMusicJson(
+		query,
+		continuation,
+	)
+
+	// SAFETY: Kotlin serializes YouTubeSearchPage with the same fields as YouTubeMusicPage.
+	return JSON.parse(page) as YouTubeMusicPage
+}
 
 Orpheus.setLyrics = async (
 	data: LyricsData,

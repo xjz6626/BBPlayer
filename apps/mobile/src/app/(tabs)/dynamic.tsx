@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useMemo, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { Platform, StyleSheet, View } from 'react-native'
 import { Button, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
@@ -100,6 +100,20 @@ function DynamicFeedPage() {
 					>
 						关注动态
 					</Text>
+					{Platform.OS === 'android' && (
+						<Button
+							compact
+							accessibilityLabel='YouTube Music 关注动态'
+							onPress={() =>
+								router.push({
+									pathname: '/youtube-music',
+									params: { tab: 'subscriptions' },
+								})
+							}
+						>
+							YT Music
+						</Button>
+					)}
 					{hasCookie ? (
 						refreshing ? (
 							<ActivityIndicator

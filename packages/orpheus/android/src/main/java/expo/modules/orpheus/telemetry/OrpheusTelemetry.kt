@@ -83,6 +83,7 @@ object OrpheusTelemetry {
 
     private fun sourceOf(uri: String) = when {
         uri.startsWith("orpheus://bilibili") -> "bilibili"
+        uri.startsWith("orpheus://youtube") -> "youtube"
         uri.startsWith("file:") || uri.startsWith("content:") -> "local"
         else -> "other"
     }

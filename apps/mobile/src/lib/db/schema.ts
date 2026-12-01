@@ -17,7 +17,7 @@ export const artists = sqliteTable(
 		avatarUrl: text('avatar_url'),
 		signature: text('signature'),
 		source: text('source', {
-			enum: ['bilibili', 'local'],
+			enum: ['bilibili', 'local', 'youtube'],
 		}).notNull(),
 		remoteId: text('remote_id'), // 比如 bilibili mid
 		createdAt: integer('created_at', { mode: 'timestamp_ms' })
@@ -62,8 +62,9 @@ export const tracks = sqliteTable(
 			.notNull()
 			.default(sql`(unixepoch() * 1000)`),
 		source: text('source', {
-			enum: ['bilibili', 'local'],
+			enum: ['bilibili', 'local', 'youtube'],
 		}).notNull(),
+		youtubeVideoId: text('youtube_video_id'),
 		updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
 			.notNull()
 			.default(sql`(unixepoch() * 1000)`)

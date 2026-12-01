@@ -373,6 +373,10 @@ function RootLayout() {
 								options={{ headerShown: false }}
 							/>
 							<Stack.Screen
+								name='youtube-music'
+								options={{ headerShown: false }}
+							/>
+							<Stack.Screen
 								name='weekly-rank'
 								options={{ headerShown: false }}
 							/>

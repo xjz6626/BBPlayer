@@ -395,7 +395,7 @@ object DownloadUtil {
 
         return ResolvingDataSource.Factory(
             DataSource.Factory { BilibiliFallbackDataSource(httpDataSourceFactory) },
-            BilibiliResolver(forPlayback, cache)
+            StreamResolver(forPlayback, cache)
         )
     }
 
@@ -477,12 +477,32 @@ object DownloadUtil {
         }
     }
 
-    private class BilibiliResolver(
+    private class StreamResolver(
         private val forPlayback: Boolean,
         private val cache: Cache,
     ) : ResolvingDataSource.Resolver {
         override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
             val requestUri = dataSpec.uri
+            if (requestUri.scheme == "orpheus" && requestUri.host == "youtube") {
+                try {
+                    val audio = expo.modules.orpheus.youtube.YouTubeRepository.resolveAudio(
+                        requestUri.getQueryParameter("videoId").orEmpty())
+                    val cacheKey = if (forPlayback) playbackCacheKeyOf(requestUri) else downloadCacheKeyOf(requestUri)
+                    checkStreamIdentity(cache, cacheKey, "youtube:${audio.streamId}")
+                    val quality = AudioQualityInfo("standard", "normal", null, audio.codecs,
+                        audio.bandwidth, false, false)
+                    if (forPlayback) AudioQualityStore.put(requestUri.toString(), quality)
+                    else DownloadQualityStore.put(cacheKey, quality)
+                    return dataSpec.buildUpon().setUri(audio.url.toUri())
+                        .setKey(requestUri.toString())
+                        .setHttpRequestHeaders(mapOf("User-Agent" to "Mozilla/5.0"))
+                        .build()
+                } catch (e: StreamMismatchException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw IOException("YouTube 音频解析失败：${e.message}", e)
+                }
+            }
             if (isBilibiliUri(requestUri)) {
                 // 记录、响度、遥测都按前端传入的原始 URI 存，q 参数只决定请求哪一档
                 val uri = stripQuality(requestUri)

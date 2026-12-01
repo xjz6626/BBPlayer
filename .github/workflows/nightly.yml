@@ -142,11 +142,13 @@ jobs:
 
           APK_NAME="bbplayer-nightly-arm64-v8a"
           UPDATE_MANIFEST_NAME="nightly-update.json"
+          SOURCE_ARCHIVE_NAME="bbplayer-nightly-source.tar.gz"
 
           echo "APP_VERSION=${APP_VERSION}" >> $GITHUB_ENV
           echo "APK_NAME=${APK_NAME}" >> $GITHUB_ENV
           echo "APK_PATH=${{ runner.temp }}/${APK_NAME}.apk" >> $GITHUB_ENV
           echo "UPDATE_MANIFEST_PATH=${{ runner.temp }}/${UPDATE_MANIFEST_NAME}" >> $GITHUB_ENV
+          echo "SOURCE_ARCHIVE_PATH=${{ runner.temp }}/${SOURCE_ARCHIVE_NAME}" >> $GITHUB_ENV
           echo "COMMIT_SHA=${COMMIT_SHA}" >> $GITHUB_ENV
           echo "SHORT_SHA=${SHORT_SHA}" >> $GITHUB_ENV
           echo "TIMESTAMP=${TIMESTAMP}" >> $GITHUB_ENV
@@ -174,11 +176,16 @@ jobs:
           ABI_FILTERS: arm64-v8a
           SENTRY_DISABLE_AUTO_UPLOAD: 'true'
 
+      - name: 📚 Archive corresponding source
+        run: git archive --format=tar.gz --prefix=BBPlayer/ --output="${{ env.SOURCE_ARCHIVE_PATH }}" "${{ env.COMMIT_SHA }}"
+
       - name: 📦 Upload Artifact
         uses: actions/upload-artifact@v5
         with:
           name: ${{ env.APK_NAME }}
-          path: ${{ env.APK_PATH }}
+          path: |
+            ${{ env.APK_PATH }}
+            ${{ env.SOURCE_ARCHIVE_PATH }}
           if-no-files-found: error
 
       - name: 🏷️ Update Nightly Release
@@ -193,7 +200,12 @@ jobs:
           |------|-----|
           | 📝 Commit | [\`${{ env.SHORT_SHA }}\`](${{ github.server_url }}/${{ github.repository }}/commit/${{ env.COMMIT_SHA }}) |
           | 🕐 构建时间 | ${{ env.TIMESTAMP }} UTC |
-          | 📦 架构 | arm64-v8a |"
+          | 📦 架构 | arm64-v8a |
+
+          YouTube Music：搜索、原生混合播放、账号登录、个人推荐、关注动态和收藏。
+          入口：首页快捷入口 → YouTube Music；动态页 → YT Music。
+          需要可访问 YouTube 的网络。真实账号登录和同步仍需用户登录后验证。
+          完整对应源码见附件 bbplayer-nightly-source.tar.gz，依赖许可见 THIRD_PARTY_NOTICES.md。"
 
           export RELEASE_NOTES
           node scripts/write-nightly-manifest.mjs
@@ -214,6 +226,7 @@ jobs:
             gh release upload ${{ env.NIGHTLY_TAG }} \
               "${{ env.APK_PATH }}" \
               "${{ env.UPDATE_MANIFEST_PATH }}" \
+              "${{ env.SOURCE_ARCHIVE_PATH }}" \
               --clobber
 
             # 更新 release notes
@@ -227,6 +240,7 @@ jobs:
             gh release create ${{ env.NIGHTLY_TAG }} \
               "${{ env.APK_PATH }}" \
               "${{ env.UPDATE_MANIFEST_PATH }}" \
+              "${{ env.SOURCE_ARCHIVE_PATH }}" \
               --title "Nightly Build" \
               --prerelease \
               --notes "$RELEASE_NOTES"

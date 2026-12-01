@@ -27,9 +27,15 @@ interface CreateLocalTrackPayload extends CreateTrackPayloadBase {
 	localMetadata: LocalMetadataPayload
 }
 
+interface CreateYouTubeTrackPayload extends CreateTrackPayloadBase {
+	source: 'youtube'
+	youtubeMetadata: { videoId: string }
+}
+
 export type CreateTrackPayload =
 	| CreateBilibiliTrackPayload
 	| CreateLocalTrackPayload
+	| CreateYouTubeTrackPayload
 
 // export interface UpdateTrackPayload {
 //   id: number
@@ -60,9 +66,14 @@ interface UpdateLocalTrackPayload extends UpdateTrackPayloadBase {
 	localMetadata?: Partial<LocalMetadataPayload>
 }
 
+interface UpdateYouTubeTrackPayload extends UpdateTrackPayloadBase {
+	source: 'youtube'
+}
+
 export type UpdateTrackPayload =
 	| UpdateBilibiliTrackPayload
 	| UpdateLocalTrackPayload
+	| UpdateYouTubeTrackPayload
 
 export type TrackSourceData =
 	| {
@@ -72,4 +83,8 @@ export type TrackSourceData =
 	| {
 			source: 'local'
 			localMetadata: LocalMetadataPayload
+	  }
+	| {
+			source: 'youtube'
+			youtubeMetadata: { videoId: string }
 	  }

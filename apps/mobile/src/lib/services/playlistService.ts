@@ -48,13 +48,14 @@ type DynamicPlaylistTrackSqlRow = {
 	trackCoverUrl: string | null
 	trackDuration: number
 	trackCreatedAt: number
-	trackSource: 'bilibili' | 'local'
+	trackSource: 'bilibili' | 'local' | 'youtube'
+	trackYoutubeVideoId: string | null
 	trackUpdatedAt: number
 	artistId: number | null
 	artistName: string | null
 	artistAvatarUrl: string | null
 	artistSignature: string | null
-	artistSource: 'bilibili' | 'local' | null
+	artistSource: 'bilibili' | 'local' | 'youtube' | null
 	artistRemoteId: string | null
 	artistCreatedAt: number | null
 	artistUpdatedAt: number | null
@@ -158,6 +159,7 @@ export class PlaylistService {
 				duration: row.trackDuration,
 				createdAt: new Date(row.trackCreatedAt),
 				source: row.trackSource,
+				youtubeVideoId: row.trackYoutubeVideoId,
 				updatedAt: new Date(row.trackUpdatedAt),
 				artist:
 					row.artistId === null || row.artistName === null
@@ -254,6 +256,7 @@ export class PlaylistService {
 				t.duration AS trackDuration,
 				t.created_at AS trackCreatedAt,
 				t.source AS trackSource,
+				t.youtube_video_id AS trackYoutubeVideoId,
 				t.updated_at AS trackUpdatedAt,
 				a.id AS artistId,
 				a.name AS artistName,

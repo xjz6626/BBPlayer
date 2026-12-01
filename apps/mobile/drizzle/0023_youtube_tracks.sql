@@ -1,0 +1,1 @@
+ALTER TABLE `tracks` ADD `youtube_video_id` text;

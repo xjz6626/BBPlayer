@@ -54,6 +54,10 @@ import expo.modules.orpheus.telemetry.LogTags
 import expo.modules.bbplayernative.telemetry.NativeLog
 import expo.modules.orpheus.telemetry.OrpheusTelemetry
 import expo.modules.orpheus.util.DownloadUtil
+import expo.modules.orpheus.youtube.YouTubeRepository
+import expo.modules.orpheus.youtube.YouTubeMusicClient
+import expo.modules.orpheus.youtube.YouTubeAccountStore
+import expo.modules.orpheus.youtube.YouTubeLoginContract
 import expo.modules.orpheus.util.TrackAudioEffectStorage
 import expo.modules.orpheus.util.ExportOptions
 import expo.modules.orpheus.util.GeneralStorage
@@ -113,6 +117,7 @@ class ExpoOrpheusModule : Module() {
     private var cachedAppContext: Context? = null
 
     private lateinit var directoryPickerLauncher: AppContextActivityResultLauncher<String, String?>
+    private lateinit var youtubeLoginLauncher: AppContextActivityResultLauncher<String, Boolean>
 
     // 记录上一首歌曲的 ID，用于在切歌时发送给 JS
     private var lastMediaId: String? = null
@@ -320,6 +325,7 @@ class ExpoOrpheusModule : Module() {
 
         RegisterActivityContracts {
             directoryPickerLauncher = registerForActivityResult(DirectoryPickerContract())
+            youtubeLoginLauncher = registerForActivityResult(YouTubeLoginContract())
         }
 
         OnCreate {
@@ -614,6 +620,56 @@ class ExpoOrpheusModule : Module() {
 
         Function("setBilibiliCookie") { cookie: String ->
             OrpheusConfig.bilibiliCookie = cookie
+        }
+
+        AsyncFunction("searchYouTubeMusicJson") Coroutine { query: String, continuation: String? ->
+            withContext(Dispatchers.IO) { YouTubeRepository.searchMusic(query, continuation) }
+        }
+
+        AsyncFunction("getYouTubeMusicAccountJson") Coroutine { ->
+            val context = requireNotNull(cachedAppContext)
+            withContext(Dispatchers.IO) {
+                YouTubeMusicClient.json.encodeToString(YouTubeAccountStore(context).read()?.account)
+            }
+        }
+
+        AsyncFunction("loginYouTubeMusic") Coroutine { -> youtubeLoginLauncher.launch("") }
+
+        AsyncFunction("importYouTubeMusicSessionJson") Coroutine { input: String ->
+            val context = requireNotNull(cachedAppContext)
+            withContext(Dispatchers.IO) {
+                try { YouTubeAccountStore(context).save(YouTubeMusicClient.importBrowserSession(input)) }
+                catch (_: Exception) { throw IOException("会话文件无效、登录已过期或网络不可用，请重新导出后重试") }
+            }
+        }
+
+        AsyncFunction("logoutYouTubeMusic") Coroutine { ->
+            val context = requireNotNull(cachedAppContext)
+            withContext(Dispatchers.IO) { YouTubeAccountStore(context).clear() }
+            withContext(Dispatchers.Main) {
+                val manager = android.webkit.CookieManager.getInstance()
+                listOf("music.youtube.com", "www.youtube.com", "youtube.com", "accounts.google.com", "www.google.com", "google.com").forEach { host ->
+                    val url = "https://$host"
+                    manager.getCookie(url).orEmpty().split(';').forEach { cookie ->
+                        val name = cookie.substringBefore('=').trim()
+                        if (name.isNotEmpty()) {
+                            manager.setCookie(url, "$name=; Max-Age=0; Path=/; Secure")
+                            val domain = if (host.endsWith("youtube.com")) ".youtube.com" else ".google.com"
+                            manager.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=$domain; Secure")
+                        }
+                    }
+                }
+                manager.flush()
+            }
+        }
+
+        AsyncFunction("requestYouTubeMusicJson") Coroutine { endpoint: String, body: String, subscriptions: Boolean ->
+            val context = requireNotNull(cachedAppContext)
+            withContext(Dispatchers.IO) {
+                require(body.length < 100_000)
+                val payload = YouTubeMusicClient.json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
+                YouTubeMusicClient.request(YouTubeAccountStore(context).read(), endpoint, payload, subscriptions).toString()
+            }
         }
 
         AsyncFunction("getPosition") Coroutine { ->

@@ -87,7 +87,7 @@ export class TrackService {
 			title: dbTrack.title,
 			artist: dbTrack.artist,
 			coverUrl: dbTrack.coverUrl,
-			duration: dbTrack.duration,
+			duration: dbTrack.duration ?? 0,
 			createdAt: dbTrack.createdAt,
 			source: dbTrack.source,
 			updatedAt: dbTrack.updatedAt,
@@ -105,6 +105,14 @@ export class TrackService {
 				...baseTrack,
 				localMetadata: dbTrack.localMetadata,
 			} as LocalTrack
+		}
+
+		if (dbTrack.source === 'youtube' && dbTrack.youtubeVideoId) {
+			return {
+				...baseTrack,
+				source: 'youtube',
+				youtubeMetadata: { videoId: dbTrack.youtubeVideoId },
+			}
 		}
 
 		logger.warning('track.metadata_inconsistent', {
@@ -162,6 +170,10 @@ export class TrackService {
 								coverUrl: payload.coverUrl,
 								duration: payload.duration,
 								uniqueKey: uniqueKey.value,
+								youtubeVideoId:
+									payload.source === 'youtube'
+										? payload.youtubeMetadata.videoId
+										: null,
 							})
 							.returning({ id: schema.tracks.id }),
 				)

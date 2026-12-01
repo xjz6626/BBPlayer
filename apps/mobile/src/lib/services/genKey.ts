@@ -33,6 +33,16 @@ export default function generateUniqueTrackKey(
 			)
 		}
 
+		case 'youtube': {
+			const videoId = payload.youtubeMetadata.videoId
+
+			if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+				return err(createValidationError('YouTube 视频 ID 无效'))
+			}
+
+			return ok(`youtube::${videoId}`)
+		}
+
 		default:
 			return err(
 				createValidationError(

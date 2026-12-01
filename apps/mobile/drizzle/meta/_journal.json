@@ -162,6 +162,13 @@
 			"when": 1788924679697,
 			"tag": "0022_player_preference",
 			"breakpoints": true
+		},
+		{
+			"idx": 23,
+			"version": "6",
+			"when": 1796028746306,
+			"tag": "0023_youtube_tracks",
+			"breakpoints": true
 		}
 	]
 }
