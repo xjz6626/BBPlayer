@@ -289,7 +289,7 @@ export default function SearchPage() {
 			>
 				<Searchbar
 					ref={searchBarRef}
-					placeholder='关键词 / b23.tv / 视频链接 / av / BV'
+					placeholder='搜索 Bilibili / YouTube Music，或粘贴 B 站链接'
 					value={searchQuery}
 					onChangeText={setSearchQuery}
 					onSubmitEditing={() => void handleEnter(searchQuery)}

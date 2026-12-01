@@ -203,7 +203,7 @@ jobs:
           | 📦 架构 | arm64-v8a |
 
           YouTube Music：搜索、原生混合播放、账号登录、个人推荐、关注动态和收藏。
-          入口：首页快捷入口 → YouTube Music；动态页 → YT Music。
+          账号：首页右上角；推荐：B 站推荐下方；收藏：音乐库；搜索：共用搜索框；关注：现有关注页的 YouTube Music 标签。
           需要可访问 YouTube 的网络。真实账号登录和同步仍需用户登录后验证。
           完整对应源码见附件 bbplayer-nightly-source.tar.gz，依赖许可见 THIRD_PARTY_NOTICES.md。"
 

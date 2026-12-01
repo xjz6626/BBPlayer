@@ -41,6 +41,8 @@ import { SyncFailuresSheet } from '@/features/playlist/local/components/SyncFail
 import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
 import { usePlaylistMenu } from '@/features/playlist/remote/hooks/usePlaylistMenu'
 import { useRemotePlaylist } from '@/features/playlist/remote/hooks/useRemotePlaylist'
+import { YouTubeAccountButton } from '@/features/youtube/YouTubeAccountButton'
+import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
 import { useBilibiliMusicRecommendations } from '@/hooks/queries/bilibili/recommendation'
 import { usePersonalInformation } from '@/hooks/queries/bilibili/user'
 import { usePlayHistoryHeatmap } from '@/hooks/queries/playHistory'
@@ -351,7 +353,9 @@ function HomePage() {
 								onPress={() => void syncFailuresSheetRef.current?.present()}
 							/>
 						)}
+						<YouTubeAccountButton />
 						<Touchable
+							accessibilityLabel='Bilibili 账号'
 							androidRipple={{}}
 							onPress={() => router.push('/settings/bilibili-account')}
 							style={styles.avatarButton}
@@ -383,9 +387,7 @@ function HomePage() {
 					<View style={styles.searchbarContainer}>
 						<View ref={searchBarRef}>
 							<Searchbar
-								placeholder={
-									'关键词\u2009/\u2009b23.tv\u2009/\u2009完整网址\u2009/\u2009av\u2009/\u2009bv'
-								}
+								placeholder={'搜索 Bilibili / YouTube Music，或粘贴 B 站链接'}
 								onChangeText={setSearchQuery}
 								value={searchQuery}
 								icon={isLoading ? 'loading' : 'magnify'}
@@ -594,31 +596,6 @@ function HomePage() {
 										</Text>
 									</Touchable>
 								)}
-								{Platform.OS === 'android' && (
-									<Touchable
-										androidRipple={{}}
-										testID='home-youtube-music'
-										style={[
-											styles.quickAccessCard,
-											{ backgroundColor: colors.surfaceVariant },
-										]}
-										onPress={() => router.push('/youtube-music')}
-									>
-										<View style={styles.quickAccessIcon}>
-											<Icon
-												source='youtube'
-												size={32}
-												color={colors.onSurfaceVariant}
-											/>
-										</View>
-										<Text
-											variant='labelMedium'
-											style={styles.quickAccessText}
-										>
-											YouTube Music
-										</Text>
-									</Touchable>
-								)}
 
 								{hasBilibiliCookie() && (
 									<Touchable
@@ -736,6 +713,14 @@ function HomePage() {
 								</ScrollView>
 							</View>
 						)}
+
+						<YouTubeMusicContent
+							mode='recommendations'
+							inline
+							preview={5}
+							title='YouTube Music 为你推荐'
+							onMore={() => router.push('/recommendations')}
+						/>
 
 						{/* 近期歌单 */}
 						{recentPlaylists && recentPlaylists.length > 0 && (

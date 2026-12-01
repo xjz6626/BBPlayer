@@ -1,14 +1,19 @@
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { decode } from 'he'
 import { useMemo, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
-import { Appbar, Text, useTheme } from 'react-native-paper'
+import { Platform, StyleSheet, View } from 'react-native'
+import {
+	Appbar,
+	Button,
+	SegmentedButtons,
+	Text,
+	useTheme,
+} from 'react-native-paper'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
 import ThemedRefreshControl, {
 	ThemedRefreshListHeader,
 } from '@/components/theme/ThemedRefreshControl'
-import { PlaylistError } from '@/features/playlist/remote/components/PlaylistError'
 import { TrackList } from '@/features/playlist/remote/components/RemoteTrackList'
 import { useTrackSelection } from '@/features/playlist/remote/hooks/useTrackSelection'
 import { SearchUserHeader } from '@/features/playlist/remote/search-result/components/SearchUserHeader'
@@ -17,11 +22,14 @@ import {
 	PlaylistTrackListSkeleton,
 	TrackListItemSkeletonGroup,
 } from '@/features/playlist/skeletons/PlaylistSkeleton'
+import { youtubeCloudKey } from '@/features/youtube/keys'
+import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
 import { useSearchResults } from '@/hooks/queries/bilibili/search'
 import { useScreenTransitionReady } from '@/hooks/router/useScreenTransitionReady'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { useDoubleTapScrollToTop } from '@/hooks/ui/useDoubleTapScrollToTop'
 import { MAX_WIDTH } from '@/hooks/ui/useResponsiveLayout'
+import { queryClient } from '@/lib/config/queryClient'
 import type { BilibiliSearchVideo } from '@/types/apis/bilibili'
 import type { BilibiliTrack, Track } from '@/types/core/media'
 import { formatMMSSToSeconds } from '@/utils/time'
@@ -72,6 +80,7 @@ export default function SearchResultsPage() {
 		[selectMode, selected, toggle, enterSelectMode],
 	)
 
+	const [source, setSource] = useState('all')
 	const [refreshing, setRefreshing] = useState(false)
 	const openModal = useModalStore((state) => state.open)
 
@@ -115,10 +124,6 @@ export default function SearchResultsPage() {
 		return <PlaylistTrackListSkeleton animate={isListReady} />
 	}
 
-	if (isErrorSearchData) {
-		return <PlaylistError text='加载失败' />
-	}
-
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header elevated>
@@ -160,74 +165,137 @@ export default function SearchResultsPage() {
 				)}
 			</Appbar.Header>
 
+			{Platform.OS === 'android' && !selectMode ? (
+				<SegmentedButtons
+					style={styles.sourceTabs}
+					value={source}
+					onValueChange={setSource}
+					buttons={[
+						{ value: 'all', label: '全部', testID: 'search-source-all' },
+						{
+							value: 'bilibili',
+							label: 'Bilibili',
+							testID: 'search-source-bilibili',
+						},
+						{
+							value: 'youtube',
+							label: 'YT Music',
+							testID: 'search-source-youtube',
+						},
+					]}
+				/>
+			) : null}
 			<View style={styles.listContainer}>
-				<TrackList
-					listRef={listRef}
-					tracks={uniqueSearchData ?? []}
-					playTrack={playTrack}
-					trackMenuItems={trackMenuItems}
-					selection={selection}
-					onEndReached={hasNextPage ? () => fetchNextPage() : undefined}
-					hasNextPage={hasNextPage}
-					isFetchingNextPage={isFetchingNextPage}
-					ListHeaderComponent={
-						<ThemedRefreshListHeader refreshing={refreshing}>
-							<SearchUserHeader query={query} />
-						</ThemedRefreshListHeader>
-					}
-					refreshControl={
-						<ThemedRefreshControl
-							refreshing={refreshing}
-							onRefresh={async () => {
-								setRefreshing(true)
-								await refetch()
-								setRefreshing(false)
-							}}
-							colors={[colors.primary]}
-							progressViewOffset={50}
-						/>
-					}
-					ListEmptyComponent={
-						isPendingSearchData ? (
-							<View>
-								<View style={styles.videoLoadingRow}>
-									<Text
-										variant='titleMedium'
-										style={[
-											styles.videoSectionTitle,
-											{ color: colors.onSurface },
-										]}
-									>
-										相关视频
-									</Text>
-									<ActivityIndicator
-										size='small'
-										style={{ marginLeft: 8 }}
+				{source === 'youtube' ? (
+					<YouTubeMusicContent
+						key={query}
+						mode='search'
+						query={query}
+					/>
+				) : (
+					<TrackList
+						listRef={listRef}
+						tracks={uniqueSearchData ?? []}
+						playTrack={playTrack}
+						trackMenuItems={trackMenuItems}
+						selection={selection}
+						onEndReached={hasNextPage ? () => fetchNextPage() : undefined}
+						hasNextPage={hasNextPage}
+						isFetchingNextPage={isFetchingNextPage}
+						ListHeaderComponent={
+							<ThemedRefreshListHeader refreshing={refreshing}>
+								<SearchUserHeader query={query} />
+								{source === 'all' && !selectMode ? (
+									<YouTubeMusicContent
+										key={query}
+										mode='search'
+										query={query}
+										inline
+										preview={3}
+										title='YouTube Music'
+										onMore={() => setSource('youtube')}
+									/>
+								) : null}
+								<Text
+									variant='titleMedium'
+									style={styles.videoSectionTitle}
+								>
+									Bilibili
+								</Text>
+							</ThemedRefreshListHeader>
+						}
+						refreshControl={
+							<ThemedRefreshControl
+								refreshing={refreshing}
+								onRefresh={async () => {
+									setRefreshing(true)
+
+									try {
+										await Promise.all([
+											refetch(),
+											queryClient.invalidateQueries({
+												queryKey: [...youtubeCloudKey],
+												predicate: (entry) => entry.queryKey.includes(query),
+											}),
+										])
+									} finally {
+										setRefreshing(false)
+									}
+								}}
+								colors={[colors.primary]}
+								progressViewOffset={50}
+							/>
+						}
+						ListEmptyComponent={
+							isPendingSearchData ? (
+								<View>
+									<View style={styles.videoLoadingRow}>
+										<Text
+											variant='titleMedium'
+											style={[
+												styles.videoSectionTitle,
+												{ color: colors.onSurface },
+											]}
+										>
+											相关视频
+										</Text>
+										<ActivityIndicator
+											size='small'
+											style={{ marginLeft: 8 }}
+										/>
+									</View>
+									<TrackListItemSkeletonGroup
+										count={10}
+										animate
 									/>
 								</View>
-								<TrackListItemSkeletonGroup
-									count={10}
-									animate
-								/>
-							</View>
-						) : (
-							<Text
-								style={[
-									styles.emptyListText,
-									{ color: colors.onSurfaceVariant },
-								]}
-							>
-								没有找到与&thinsp;&ldquo;{query}&rdquo;&thinsp;相关的内容
-							</Text>
-						)
-					}
-				/>
+							) : isErrorSearchData ? (
+								<View>
+									<Text style={styles.emptyListText}>Bilibili 搜索失败</Text>
+									<Button onPress={() => void refetch()}>
+										重试 Bilibili 搜索
+									</Button>
+								</View>
+							) : (
+								<Text
+									style={[
+										styles.emptyListText,
+										{ color: colors.onSurfaceVariant },
+									]}
+								>
+									没有找到与&thinsp;&ldquo;{query}&rdquo;&thinsp;相关的内容
+								</Text>
+							)
+						}
+					/>
+				)}
 			</View>
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
+	sourceTabs: { marginHorizontal: 16, marginBottom: 8 },
 	container: {
 		flex: 1,
 	},

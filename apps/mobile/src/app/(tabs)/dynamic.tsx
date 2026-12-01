@@ -2,7 +2,7 @@ import { LegendList } from '@legendapp/list/react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useMemo, useState } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
-import { Button, Text, useTheme } from 'react-native-paper'
+import { Button, SegmentedButtons, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -16,6 +16,7 @@ import DynamicFeedItem from '@/features/dynamic/DynamicFeedItem'
 import FollowingSelector from '@/features/dynamic/FollowingSelector'
 import { usePlaylistMenu } from '@/features/playlist/remote/hooks/usePlaylistMenu'
 import { useRemotePlaylist } from '@/features/playlist/remote/hooks/useRemotePlaylist'
+import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
 import {
 	dismissBilibiliDynamicFeedUpdate,
 	useBilibiliDynamicFeed,
@@ -31,6 +32,7 @@ function DynamicFeedPage() {
 	const { colors } = useTheme()
 	const activeSkin = useActiveSkin()
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
+	const [source, setSource] = useState('bilibili')
 	const [selectedMid, setSelectedMid] = useState<number>()
 	const [refreshing, setRefreshing] = useState(false)
 	const { data: personalInformation } = usePersonalInformation()
@@ -100,21 +102,8 @@ function DynamicFeedPage() {
 					>
 						关注动态
 					</Text>
-					{Platform.OS === 'android' && (
-						<Button
-							compact
-							accessibilityLabel='YouTube Music 关注动态'
-							onPress={() =>
-								router.push({
-									pathname: '/youtube-music',
-									params: { tab: 'subscriptions' },
-								})
-							}
-						>
-							YT Music
-						</Button>
-					)}
-					{hasCookie ? (
+
+					{hasCookie && source === 'bilibili' ? (
 						refreshing ? (
 							<ActivityIndicator
 								size='small'
@@ -129,7 +118,28 @@ function DynamicFeedPage() {
 					) : null}
 				</View>
 
-				{!hasCookie ? (
+				{Platform.OS === 'android' ? (
+					<SegmentedButtons
+						style={styles.sourceTabs}
+						value={source}
+						onValueChange={setSource}
+						buttons={[
+							{
+								value: 'bilibili',
+								label: 'Bilibili',
+								testID: 'dynamic-source-bilibili',
+							},
+							{
+								value: 'youtube',
+								label: 'YouTube Music',
+								testID: 'dynamic-source-youtube',
+							},
+						]}
+					/>
+				) : null}
+				{source === 'youtube' ? (
+					<YouTubeMusicContent mode='subscriptions' />
+				) : !hasCookie ? (
 					<View style={styles.center}>
 						<Text variant='titleMedium'>登录 B 站账号后才能查看关注动态</Text>
 						<Button
@@ -219,6 +229,7 @@ function DynamicFeedPage() {
 }
 
 const styles = StyleSheet.create({
+	sourceTabs: { marginHorizontal: 16, marginBottom: 8 },
 	container: {
 		flex: 1,
 	},

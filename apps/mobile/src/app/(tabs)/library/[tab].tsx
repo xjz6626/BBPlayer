@@ -1,7 +1,7 @@
 import Icon from '@react-native-vector-icons/material-design-icons'
 import { useLocalSearchParams } from 'expo-router'
 import { useEffect, useState, useTransition } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { Platform, StyleSheet, View } from 'react-native'
 import { Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { SceneMap, TabBar, TabView } from 'react-native-tab-view'
@@ -12,15 +12,21 @@ import CollectionListComponent from '@/features/library/collection/CollectionLis
 import FavoriteFolderListComponent from '@/features/library/favorite/FavoriteFolderList'
 import LocalPlaylistListComponent from '@/features/library/local/LocalPlaylistList'
 import MultiPageVideosListComponent from '@/features/library/multipage/MultiPageVideosList'
+import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
 import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import { markPerfInteractive } from '@/lib/performance'
+
+function YouTubeLibrary() {
+	return <YouTubeMusicContent mode='favorites' />
+}
 
 const renderScene = SceneMap({
 	local: LocalPlaylistListComponent,
 	favorite: FavoriteFolderListComponent,
 	collection: CollectionListComponent,
 	multiPage: MultiPageVideosListComponent,
+	youtube: YouTubeLibrary,
 })
 
 const routes = [
@@ -28,6 +34,15 @@ const routes = [
 	{ key: 'favorite', title: '收藏夹' },
 	{ key: 'collection', title: '合集' },
 	{ key: 'multiPage', title: '分 p' },
+	...(Platform.OS === 'android'
+		? [
+				{
+					key: 'youtube',
+					title: 'YouTube Music',
+					testID: 'library-tab-youtube',
+				},
+			]
+		: []),
 ]
 
 export enum Tabs {
@@ -35,6 +50,7 @@ export enum Tabs {
 	Favorite = 1,
 	Collection = 2,
 	MultiPage = 3,
+	YouTube = 4,
 }
 
 function LibraryContent() {
@@ -42,7 +58,7 @@ function LibraryContent() {
 	const [_, startTransition] = useTransition()
 	const insets = useSafeAreaInsets()
 	const { width, fontScale } = useResponsiveLayout()
-	const tabWidth = Math.max(width / routes.length, 80 * fontScale)
+	const tabWidth = Math.max(width / routes.length, 112 * fontScale)
 	const colors = useTheme().colors
 	const headerForegroundColor = useSkinForegroundColor()
 	const { tab } = useLocalSearchParams<{ tab: string }>()
@@ -85,7 +101,7 @@ function LibraryContent() {
 					style={[styles.tabView, { backgroundColor: 'transparent' }]}
 					navigationState={{ index, routes }}
 					renderScene={renderScene}
-					// 只渲染当前子页，其余子页首次切换过去时才渲染，避免首屏同时挂载 4 个列表
+					// 其余子页首次切换时才渲染。
 					lazy
 					renderTabBar={(props) => (
 						<TabBar
@@ -118,6 +134,15 @@ function LibraryContent() {
 						),
 					}}
 					options={{
+						youtube: {
+							icon: ({ color, size }) => (
+								<Icon
+									name='youtube'
+									color={color}
+									size={size}
+								/>
+							),
+						},
 						favorite: {
 							icon: ({ focused, color, size }) => (
 								<Icon

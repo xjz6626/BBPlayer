@@ -1,8 +1,21 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
-import { Appbar, Chip, Searchbar, Text, useTheme } from 'react-native-paper'
+import {
+	RefreshControl,
+	ScrollView,
+	StyleSheet,
+	View,
+	Platform,
+} from 'react-native'
+import {
+	Appbar,
+	Chip,
+	Searchbar,
+	SegmentedButtons,
+	Text,
+	useTheme,
+} from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -10,6 +23,7 @@ import Button from '@/components/common/Button'
 import { FollowingGroupsSkeleton } from '@/features/following/components/FollowingGroupsSkeleton'
 import { FollowingListItem } from '@/features/following/components/FollowingListItem'
 import { FollowingListSkeleton } from '@/features/following/components/FollowingListSkeleton'
+import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
 	useBilibiliRelationAccount,
@@ -21,9 +35,8 @@ import useAppStore from '@/hooks/stores/useAppStore'
 import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
 import { useDebouncedValue } from '@/hooks/utils/useDebouncedValue'
 
-export default function FollowingPage() {
+function BilibiliFollowingContent() {
 	const isListReady = useScreenTransitionReady()
-	useNowPlayingBar()
 	const router = useRouter()
 	const { colors } = useTheme()
 	const insets = useSafeAreaInsets()
@@ -102,10 +115,6 @@ export default function FollowingPage() {
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
-			<Appbar.Header elevated>
-				<Appbar.BackAction onPress={() => router.back()} />
-				<Appbar.Content title='我的关注' />
-			</Appbar.Header>
 			{hasCookie && (
 				<View style={styles.filters}>
 					<Searchbar
@@ -254,8 +263,49 @@ export default function FollowingPage() {
 	)
 }
 
+export default function FollowingPage() {
+	useNowPlayingBar()
+	const router = useRouter()
+	const { colors } = useTheme()
+	const [source, setSource] = useState('bilibili')
+
+	return (
+		<View style={[styles.container, { backgroundColor: colors.background }]}>
+			<Appbar.Header elevated>
+				<Appbar.BackAction onPress={() => router.back()} />
+				<Appbar.Content title='我的关注' />
+			</Appbar.Header>
+			{Platform.OS === 'android' ? (
+				<SegmentedButtons
+					style={styles.sourceTabs}
+					value={source}
+					onValueChange={setSource}
+					buttons={[
+						{
+							value: 'bilibili',
+							label: 'Bilibili',
+							testID: 'following-source-bilibili',
+						},
+						{
+							value: 'youtube',
+							label: 'YouTube Music',
+							testID: 'following-source-youtube',
+						},
+					]}
+				/>
+			) : null}
+			{source === 'youtube' ? (
+				<YouTubeMusicContent mode='artists' />
+			) : (
+				<BilibiliFollowingContent />
+			)}
+		</View>
+	)
+}
+
 const styles = StyleSheet.create({
 	container: { flex: 1 },
+	sourceTabs: { marginHorizontal: 16, marginBottom: 8 },
 	list: { flex: 1 },
 	filters: { paddingHorizontal: 16, gap: 4, marginTop: 8 },
 	groups: { gap: 8, paddingVertical: 4 },
