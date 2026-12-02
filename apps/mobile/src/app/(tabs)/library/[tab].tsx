@@ -1,10 +1,9 @@
-import Icon from '@react-native-vector-icons/material-design-icons'
 import { useLocalSearchParams } from 'expo-router'
 import { useEffect, useState, useTransition } from 'react'
-import { Platform, StyleSheet, View } from 'react-native'
-import { Text, useTheme } from 'react-native-paper'
+import { Platform, ScrollView, StyleSheet, View } from 'react-native'
+import { Chip, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { SceneMap, TabBar, TabView } from 'react-native-tab-view'
+import { TabBar, TabView } from 'react-native-tab-view'
 
 import NativeTabPage from '@/components/NativeTabPage'
 import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
@@ -12,117 +11,136 @@ import CollectionListComponent from '@/features/library/collection/CollectionLis
 import FavoriteFolderListComponent from '@/features/library/favorite/FavoriteFolderList'
 import LocalPlaylistListComponent from '@/features/library/local/LocalPlaylistList'
 import MultiPageVideosListComponent from '@/features/library/multipage/MultiPageVideosList'
-import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
+import {
+	resolveLibraryTab,
+	type BilibiliLibraryTab,
+} from '@/features/vv/libraryNavigation'
+import { YouTubeLibraryView } from '@/features/youtube/YouTubeLibraryView'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
-import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import { markPerfInteractive } from '@/lib/performance'
 
-function YouTubeLibrary() {
-	return <YouTubeMusicContent mode='favorites' />
-}
-
-const renderScene = SceneMap({
-	local: LocalPlaylistListComponent,
-	favorite: FavoriteFolderListComponent,
-	collection: CollectionListComponent,
-	multiPage: MultiPageVideosListComponent,
-	youtube: YouTubeLibrary,
-})
+export { Tabs } from '@/features/vv/libraryNavigation'
 
 const routes = [
-	{ key: 'local', title: '播放列表', testID: 'library-tab-local' },
-	{ key: 'favorite', title: '收藏夹' },
-	{ key: 'collection', title: '合集' },
-	{ key: 'multiPage', title: '分 p' },
+	{ key: 'local', title: '本地歌单', testID: 'library-tab-local' },
+	{ key: 'bilibili', title: 'B站收藏', testID: 'library-tab-bilibili' },
 	...(Platform.OS === 'android'
-		? [
-				{
-					key: 'youtube',
-					title: 'YouTube Music',
-					testID: 'library-tab-youtube',
-				},
-			]
+		? [{ key: 'youtube', title: 'YT Music', testID: 'library-tab-youtube' }]
 		: []),
 ]
 
-export enum Tabs {
-	Local = 0,
-	Favorite = 1,
-	Collection = 2,
-	MultiPage = 3,
-	YouTube = 4,
+const BILIBILI_TABS: { key: BilibiliLibraryTab; label: string }[] = [
+	{ key: 'favorite', label: '收藏夹' },
+	{ key: 'collection', label: '合集' },
+	{ key: 'multiPage', label: '分 P' },
+]
+
+function BilibiliLibraryView({
+	tab,
+	onChange,
+}: {
+	tab: BilibiliLibraryTab
+	onChange: (tab: BilibiliLibraryTab) => void
+}) {
+	return (
+		<View style={styles.container}>
+			<ScrollView
+				horizontal
+				showsHorizontalScrollIndicator={false}
+				style={styles.chipBar}
+				contentContainerStyle={styles.chips}
+			>
+				{BILIBILI_TABS.map((item) => (
+					<Chip
+						compact
+						key={item.key}
+						selected={tab === item.key}
+						onPress={() => onChange(item.key)}
+					>
+						{item.label}
+					</Chip>
+				))}
+			</ScrollView>
+			{tab === 'favorite' ? (
+				<FavoriteFolderListComponent />
+			) : tab === 'collection' ? (
+				<CollectionListComponent />
+			) : (
+				<MultiPageVideosListComponent />
+			)}
+		</View>
+	)
 }
 
 function LibraryContent() {
-	const [index, setIndex] = useState(Tabs.Local)
+	const { tab } = useLocalSearchParams<{ tab: string }>()
+
+	const [index, setIndex] = useState(
+		() => resolveLibraryTab(tab ?? '0', Platform.OS === 'android')?.index ?? 0,
+	)
+
+	const [bilibiliTab, setBilibiliTab] = useState<BilibiliLibraryTab>(
+		() =>
+			resolveLibraryTab(tab ?? '0', Platform.OS === 'android')?.bilibiliTab ??
+			'favorite',
+	)
+
 	const [_, startTransition] = useTransition()
 	const insets = useSafeAreaInsets()
-	const { width, fontScale } = useResponsiveLayout()
-	const tabWidth = Math.max(width / routes.length, 112 * fontScale)
-	const colors = useTheme().colors
-	const headerForegroundColor = useSkinForegroundColor()
-	const { tab } = useLocalSearchParams<{ tab: string }>()
+	const { colors } = useTheme()
+	const foreground = useSkinForegroundColor()
 
 	useEffect(() => {
 		void markPerfInteractive()
 	}, [])
-
-	// 仅在路由参数变化时定位分页，返回音乐库时保留用户当前选择。
+	// Preserve 0=local, 1=favorites, 2=collections, 3=multipage, 4=YouTube.
 	useEffect(() => {
-		if (tab === undefined) return
-		const numTab = Number(tab)
+		const target = resolveLibraryTab(tab, Platform.OS === 'android')
 
-		if (!Number.isInteger(numTab) || numTab < 0 || numTab >= routes.length)
-			return
+		if (!target) return
 		startTransition(() => {
-			setIndex(numTab)
+			setIndex(target.index)
+			setBilibiliTab(target.bilibiliTab)
 		})
 	}, [tab, startTransition])
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<SkinAppbarBackground height={insets.top + 100} />
-			<View
-				style={{
-					paddingBottom: 0,
-					flex: 1,
-					paddingTop: insets.top + 8,
-				}}
-			>
-				<View style={[styles.header]}>
+			<View style={[styles.container, { paddingTop: insets.top + 8 }]}>
+				<View style={styles.header}>
 					<Text
 						variant='headlineSmall'
-						style={[styles.title, { color: headerForegroundColor }]}
+						style={[styles.title, { color: foreground }]}
 					>
 						音乐库
 					</Text>
 				</View>
 				<TabView
-					style={[styles.tabView, { backgroundColor: 'transparent' }]}
 					navigationState={{ index, routes }}
-					renderScene={renderScene}
-					// 其余子页首次切换时才渲染。
 					lazy
+					renderScene={({ route }) =>
+						route.key === 'local' ? (
+							<LocalPlaylistListComponent />
+						) : route.key === 'bilibili' ? (
+							<BilibiliLibraryView
+								tab={bilibiliTab}
+								onChange={setBilibiliTab}
+							/>
+						) : (
+							<YouTubeLibraryView />
+						)
+					}
 					renderTabBar={(props) => (
 						<TabBar
-							scrollEnabled={tabWidth * routes.length > width}
-							tabStyle={{ width: tabWidth, paddingHorizontal: 4 }}
-							style={{
-								backgroundColor: 'transparent',
-								marginBottom: 8,
-								marginTop: 8,
-							}}
+							{...props}
+							style={styles.tabBar}
 							indicatorStyle={{ backgroundColor: colors.onSecondaryContainer }}
 							activeColor={colors.onSecondaryContainer}
 							inactiveColor={colors.onSurface}
-							{...props}
 						/>
 					)}
-					onIndexChange={(i) => {
-						startTransition(() => {
-							setIndex(i)
-						})
-					}}
+					onIndexChange={(next) => startTransition(() => setIndex(next))}
 					commonOptions={{
 						label: ({ labelText, color, style }) => (
 							<Text
@@ -133,79 +151,11 @@ function LibraryContent() {
 							</Text>
 						),
 					}}
-					options={{
-						youtube: {
-							icon: ({ color, size }) => (
-								<Icon
-									name='youtube'
-									color={color}
-									size={size}
-								/>
-							),
-						},
-						favorite: {
-							icon: ({ focused, color, size }) => (
-								<Icon
-									name={
-										focused ? 'star-box-multiple' : 'star-box-multiple-outline'
-									}
-									size={size}
-									color={color}
-								/>
-							),
-						},
-						collection: {
-							icon: ({ focused, color, size }) => (
-								<Icon
-									name={focused ? 'folder' : 'folder-outline'}
-									size={size}
-									color={color}
-								/>
-							),
-						},
-						multiPage: {
-							icon: ({ focused, color, size }) => (
-								<Icon
-									name={focused ? 'folder-play' : 'folder-play-outline'}
-									size={size}
-									color={color}
-								/>
-							),
-						},
-						local: {
-							icon: ({ focused, color, size }) => (
-								<Icon
-									name={focused ? 'list-box' : 'list-box-outline'}
-									size={size}
-									color={color}
-								/>
-							),
-						},
-					}}
 				/>
 			</View>
 		</View>
 	)
 }
-
-const styles = StyleSheet.create({
-	container: {
-		flex: 1,
-	},
-	header: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		minHeight: 56,
-		marginHorizontal: 16,
-		justifyContent: 'space-between',
-	},
-	title: {
-		fontWeight: 'bold',
-	},
-	tabView: {
-		flex: 1,
-	},
-})
 
 export default function Library() {
 	return (
@@ -214,3 +164,12 @@ export default function Library() {
 		</NativeTabPage>
 	)
 }
+
+const styles = StyleSheet.create({
+	container: { flex: 1 },
+	header: { minHeight: 56, marginHorizontal: 16, justifyContent: 'center' },
+	title: { fontWeight: 'bold' },
+	tabBar: { backgroundColor: 'transparent', marginVertical: 8 },
+	chipBar: { flexGrow: 0 },
+	chips: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
+})

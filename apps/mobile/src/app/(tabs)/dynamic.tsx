@@ -1,8 +1,15 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
-import { Button, SegmentedButtons, Text, useTheme } from 'react-native-paper'
+import {
+	Banner,
+	Button,
+	Chip,
+	SegmentedButtons,
+	Text,
+	useTheme,
+} from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -12,17 +19,16 @@ import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
 import ThemedRefreshControl, {
 	ThemedRefreshIndicator,
 } from '@/components/theme/ThemedRefreshControl'
-import DynamicFeedItem from '@/features/dynamic/DynamicFeedItem'
-import FollowingSelector from '@/features/dynamic/FollowingSelector'
-import { usePlaylistMenu } from '@/features/playlist/remote/hooks/usePlaylistMenu'
-import { useRemotePlaylist } from '@/features/playlist/remote/hooks/useRemotePlaylist'
-import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
+import { UnifiedDynamicCard } from '@/features/vv/components/UnifiedDynamicCard'
+import { UnifiedFollowingSelector } from '@/features/vv/components/UnifiedFollowingSelector'
 import {
-	dismissBilibiliDynamicFeedUpdate,
-	useBilibiliDynamicFeed,
-	useBilibiliFollowings,
-} from '@/hooks/queries/bilibili/dynamic'
-import { usePersonalInformation } from '@/hooks/queries/bilibili/user'
+	useVVUnifiedDynamicFeed,
+	type DynamicSourceTab,
+	type UnifiedFollowedCreator,
+} from '@/features/vv/dynamicFeed'
+import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { YouTubeAccountDialog } from '@/features/youtube/YouTubeAccountDialog'
+import { dismissBilibiliDynamicFeedUpdate } from '@/hooks/queries/bilibili/dynamic'
 import useAppStore from '@/hooks/stores/useAppStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
 
@@ -30,34 +36,32 @@ function DynamicFeedPage() {
 	const router = useRouter()
 	const insets = useSafeAreaInsets()
 	const { colors } = useTheme()
-	const activeSkin = useActiveSkin()
-	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
-	const [source, setSource] = useState('bilibili')
-	const [selectedMid, setSelectedMid] = useState<number>()
+	const skin = useActiveSkin()
+	const [source, setSource] = useState<DynamicSourceTab>('all')
+	const [creator, setCreator] = useState<UnifiedFollowedCreator>()
+
+	const filterNoise = useAppStore(
+		(state) => state.settings.filterNonMusicDynamics,
+	)
+
+	const setSettings = useAppStore((state) => state.setSettings)
 	const [refreshing, setRefreshing] = useState(false)
-	const { data: personalInformation } = usePersonalInformation()
+	const [accountVisible, setAccountVisible] = useState(false)
+	const [dismissedAccount, setDismissedAccount] = useState<DynamicSourceTab>()
+	const feed = useVVUnifiedDynamicFeed(source, creator, filterNoise)
+	const actions = useUnifiedTrackActions()
+	const android = Platform.OS === 'android'
 
-	const {
-		data: followingData,
-		fetchNextPage: fetchNextFollowingPage,
-		hasNextPage: hasNextFollowingPage,
-		isFetchingNextPage: isFetchingNextFollowingPage,
-		refetch: refetchFollowings,
-	} = useBilibiliFollowings(personalInformation?.mid)
+	const requiresLogin = feed.requiresLogin
 
-	const {
-		data: dynamicData,
-		isPending,
-		isError,
-		error,
-		refetch,
-		fetchNextPage,
-		hasNextPage,
-		isFetchingNextPage,
-	} = useBilibiliDynamicFeed(selectedMid)
+	const missingAccount = !feed.hasBilibili
+		? 'bilibili'
+		: !feed.hasYouTube
+			? 'youtube'
+			: undefined
 
-	const { playTrack } = useRemotePlaylist()
-	const trackMenuItems = usePlaylistMenu(playTrack)
+	const connectBilibili = () =>
+		router.push('/settings/bilibili-account/qrcode-login')
 
 	useFocusEffect(
 		useCallback(() => {
@@ -65,30 +69,20 @@ function DynamicFeedPage() {
 		}, []),
 	)
 
-	const followingUsers = useMemo(() => {
-		const users = followingData?.pages.flatMap((page) => page.list ?? []) ?? []
-
-		return Array.from(new Map(users.map((user) => [user.mid, user])).values())
-	}, [followingData])
-
-	const dynamicItems = useMemo(() => {
-		const items = dynamicData?.pages.flatMap((page) => page.items) ?? []
-
-		return Array.from(
-			new Map(
-				items.filter((item) => item.visible).map((item) => [item.id_str, item]),
-			).values(),
-		)
-	}, [dynamicData])
-
 	const refresh = async () => {
 		setRefreshing(true)
 
 		try {
-			await Promise.all([refetch(), refetchFollowings()])
+			await feed.refetch()
 		} finally {
 			setRefreshing(false)
 		}
+	}
+
+	const selectSource = (value: string) => {
+		if (value !== 'all' && value !== 'bilibili' && value !== 'youtube') return
+		setSource(value)
+		setCreator(undefined)
 	}
 
 	return (
@@ -102,28 +96,35 @@ function DynamicFeedPage() {
 					>
 						关注动态
 					</Text>
-
-					{hasCookie && source === 'bilibili' ? (
-						refreshing ? (
-							<ActivityIndicator
-								size='small'
-								style={styles.headerLoading}
-							/>
-						) : (
-							<IconButton
-								icon='refresh'
-								onPress={() => void refresh()}
-							/>
-						)
-					) : null}
+					<View style={styles.tools}>
+						<Chip
+							compact
+							selected={filterNoise}
+							icon={filterNoise ? 'filter-check' : 'filter-outline'}
+							onPress={() =>
+								setSettings({ filterNonMusicDynamics: !filterNoise })
+							}
+							accessibilityLabel='过滤杂项'
+							accessibilityState={{ checked: filterNoise }}
+							testID='dynamic-filter-noise'
+						>
+							过滤杂项
+						</Chip>
+						<IconButton
+							icon='refresh'
+							accessibilityLabel='刷新动态'
+							disabled={refreshing || requiresLogin}
+							onPress={() => void refresh()}
+						/>
+					</View>
 				</View>
-
-				{Platform.OS === 'android' ? (
+				{android ? (
 					<SegmentedButtons
 						style={styles.sourceTabs}
 						value={source}
-						onValueChange={setSource}
+						onValueChange={selectSource}
 						buttons={[
+							{ value: 'all', label: '全部', testID: 'dynamic-source-all' },
 							{
 								value: 'bilibili',
 								label: 'Bilibili',
@@ -137,118 +138,167 @@ function DynamicFeedPage() {
 						]}
 					/>
 				) : null}
-				{source === 'youtube' ? (
-					<YouTubeMusicContent mode='subscriptions' />
-				) : !hasCookie ? (
+				{requiresLogin && feed.accountPending ? (
 					<View style={styles.center}>
-						<Text variant='titleMedium'>登录 B 站账号后才能查看关注动态</Text>
-						<Button
-							mode='contained'
-							onPress={() =>
-								router.push('/settings/bilibili-account/qrcode-login')
-							}
+						<ActivityIndicator size='large' />
+					</View>
+				) : requiresLogin ? (
+					<View style={styles.center}>
+						<Text
+							variant='titleMedium'
+							style={styles.centerText}
 						>
-							去登录
-						</Button>
+							{source === 'youtube'
+								? '连接 YouTube Music，追更关注歌手的新作'
+								: source === 'bilibili' || !android
+									? '登录 B 站账号，查看关注动态'
+									: '连接音乐账号，开始追更喜欢的音乐人'}
+						</Text>
+						{source !== 'youtube' ? (
+							<Button
+								mode='contained'
+								onPress={connectBilibili}
+							>
+								登录 Bilibili
+							</Button>
+						) : null}
+						{android && source !== 'bilibili' ? (
+							<Button
+								mode={source === 'youtube' ? 'contained' : 'outlined'}
+								onPress={() => setAccountVisible(true)}
+							>
+								连接 YouTube Music
+							</Button>
+						) : null}
 					</View>
 				) : (
 					<>
-						<FollowingSelector
-							users={followingUsers}
-							selectedMid={selectedMid}
-							isFetchingNextPage={isFetchingNextFollowingPage}
-							hasNextPage={hasNextFollowingPage}
-							onSelect={setSelectedMid}
-							onEndReached={() => void fetchNextFollowingPage()}
+						<UnifiedFollowingSelector
+							creators={feed.creators}
+							selectedKey={feed.selectedCreator?.key}
+							onSelect={setCreator}
+							hasNextPage={feed.hasNextFollowingPage}
+							isFetchingNextPage={feed.isFetchingNextFollowingPage}
+							onEndReached={feed.fetchNextFollowingPage}
 						/>
-
-						{isPending ? (
-							<View style={styles.center}>
-								<ActivityIndicator size='large' />
-							</View>
-						) : isError ? (
-							<View style={styles.center}>
-								<Text variant='titleMedium'>动态加载失败</Text>
-								<Text
-									style={[styles.errorText, { color: colors.onSurfaceVariant }]}
-								>
-									{error instanceof Error ? error.message : '请稍后重试'}
-								</Text>
-								<Button onPress={() => void refetch()}>重试</Button>
-							</View>
-						) : (
-							<LegendList
-								data={dynamicItems}
-								recycleItems
-								keyExtractor={(item) => item.id_str}
-								renderItem={({ item }) => (
-									<DynamicFeedItem
-										item={item}
-										playTrack={playTrack}
-										skin={activeSkin}
-										trackMenuItems={trackMenuItems}
-									/>
-								)}
-								onEndReached={() => {
-									if (hasNextPage && !isFetchingNextPage) {
-										void fetchNextPage()
-									}
-								}}
-								onEndReachedThreshold={0.4}
-								refreshControl={
-									<ThemedRefreshControl
-										refreshing={refreshing}
-										onRefresh={refresh}
-									/>
-								}
-								contentContainerStyle={styles.listContent}
-								ListHeaderComponent={
+						<LegendList
+							data={feed.items}
+							recycleItems
+							keyExtractor={(item) => item.id}
+							renderItem={({ item }) => (
+								<UnifiedDynamicCard
+									entry={item}
+									actions={actions}
+									skin={skin}
+								/>
+							)}
+							extraData={actions}
+							onEndReached={() => {
+								if (feed.hasNextPage) void feed.fetchNextPage()
+							}}
+							onEndReachedThreshold={0.4}
+							refreshControl={
+								<ThemedRefreshControl
+									refreshing={refreshing}
+									onRefresh={refresh}
+								/>
+							}
+							contentContainerStyle={styles.listContent}
+							ListHeaderComponent={
+								<>
 									<ThemedRefreshIndicator refreshing={refreshing} />
-								}
-								ListFooterComponent={
-									isFetchingNextPage ? (
-										<View style={styles.footer}>
-											<ActivityIndicator size='small' />
+									<Banner
+										visible={
+											android &&
+											source === 'all' &&
+											!!missingAccount &&
+											dismissedAccount !== missingAccount &&
+											!feed.accountPending
+										}
+										actions={[
+											{
+												label: '连接',
+												onPress: () =>
+													missingAccount === 'bilibili'
+														? connectBilibili()
+														: setAccountVisible(true),
+											},
+											{
+												label: '暂不',
+												onPress: () => setDismissedAccount(missingAccount),
+											},
+										]}
+									>
+										{missingAccount === 'bilibili'
+											? '登录 Bilibili，一起查看关注 UP 主的新作'
+											: '连接 YouTube Music，把关注歌手的新发行也放进动态'}
+									</Banner>
+									{feed.errors.length > 0 ? (
+										<View style={styles.notice}>
+											<Text style={{ color: colors.onSurfaceVariant }}>
+												{feed.errors.join('\n')}
+											</Text>
+											<Button onPress={() => void refresh()}>重试</Button>
 										</View>
-									) : null
-								}
-								ListEmptyComponent={
-									<View style={styles.empty}>
+									) : null}
+								</>
+							}
+							ListFooterComponent={
+								feed.isFetchingNextPage ? (
+									<ActivityIndicator
+										size='small'
+										style={styles.footer}
+									/>
+								) : feed.hasNextPage ? (
+									<Button onPress={() => void feed.fetchNextPage()}>
+										加载更多动态
+									</Button>
+								) : null
+							}
+							ListEmptyComponent={
+								<View style={styles.empty}>
+									{feed.isPending ? (
+										<ActivityIndicator size='large' />
+									) : (
 										<Text style={{ color: colors.onSurfaceVariant }}>
-											暂无视频动态
+											{feed.errors.length
+												? '暂时无法加载动态，请重试'
+												: filterNoise
+													? '暂无音乐动态，可以关闭「过滤杂项」看看'
+													: '暂无关注动态'}
 										</Text>
-									</View>
-								}
-							/>
-						)}
+									)}
+								</View>
+							}
+						/>
 					</>
 				)}
 			</View>
+			{android ? (
+				<YouTubeAccountDialog
+					visible={accountVisible}
+					onDismiss={() => setAccountVisible(false)}
+				/>
+			) : null}
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
 	sourceTabs: { marginHorizontal: 16, marginBottom: 8 },
-	container: {
-		flex: 1,
-	},
-	content: {
-		flex: 1,
-	},
+	container: { flex: 1 },
+	content: { flex: 1 },
 	header: {
 		flexDirection: 'row',
+		flexWrap: 'wrap',
 		alignItems: 'center',
 		justifyContent: 'space-between',
 		paddingHorizontal: 16,
 		paddingBottom: 8,
+		gap: 4,
 	},
-	headerLoading: {
-		margin: 12,
-	},
-	title: {
-		fontWeight: 'bold',
-	},
+	tools: { flexDirection: 'row', alignItems: 'center' },
+	title: { fontWeight: 'bold' },
 	center: {
 		flex: 1,
 		alignItems: 'center',
@@ -256,21 +306,11 @@ const styles = StyleSheet.create({
 		gap: 12,
 		padding: 24,
 	},
-	errorText: {
-		textAlign: 'center',
-	},
-	listContent: {
-		paddingTop: 6,
-		paddingBottom: 96,
-	},
-	footer: {
-		alignItems: 'center',
-		padding: 20,
-	},
-	empty: {
-		alignItems: 'center',
-		padding: 48,
-	},
+	centerText: { textAlign: 'center' },
+	listContent: { paddingTop: 6, paddingBottom: 96 },
+	footer: { margin: 20 },
+	empty: { alignItems: 'center', padding: 32 },
+	notice: { padding: 16, gap: 4 },
 })
 
 export default function DynamicTab() {

@@ -1,5 +1,8 @@
 import type { Result } from 'neverthrow'
 
+import type { VVScene } from '@/features/vv/types'
+import type { VVAccentPreset } from '@/lib/theme/vvColorPresets'
+
 type AppThemeMode = 'system' | 'light' | 'dark'
 
 interface Settings {
@@ -12,6 +15,9 @@ interface Settings {
 	themeMode: AppThemeMode
 	playerBackgroundStyle: 'gradient' | 'md3' | 'fluid'
 	pureWhiteBackground: boolean
+	accentPreset: VVAccentPreset
+	defaultVVScene: VVScene
+	filterNonMusicDynamics: boolean
 	nowPlayingBarStyle: 'float' | 'bottom'
 	lyricSource: 'auto' | 'netease' | 'qqmusic' | 'kugou'
 	enableVerbatimLyrics: boolean

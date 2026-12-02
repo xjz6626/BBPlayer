@@ -4,8 +4,8 @@ import { eq } from 'drizzle-orm'
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite'
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
-import { useEffect, useRef } from 'react'
-import { ScrollView, StyleSheet, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { Touchable } from 'react-native-gesture-handler'
 import { Icon, List, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -16,10 +16,13 @@ import NativeTabPage from '@/components/NativeTabPage'
 import SkinAppbarBackground from '@/components/navigation/SkinAppbarBackground'
 import { SyncFailuresSheet } from '@/features/playlist/local/components/SyncFailuresSheet'
 import ListeningRecordSection from '@/features/profile/ListeningRecordSection'
+import {
+	useYouTubeAccount,
+	YouTubeAccountDialog,
+} from '@/features/youtube/YouTubeAccountDialog'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { usePersonalInformation } from '@/hooks/queries/bilibili/user'
 import useAppStore from '@/hooks/stores/useAppStore'
-import { useModalStore } from '@/hooks/stores/useModalStore'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
@@ -34,8 +37,11 @@ function MyPageContent() {
 	const { isTwoPane, isCompact: compact } = useResponsiveLayout()
 	const router = useRouter()
 	const haveTrack = useCurrentTrack()
-	const hideStarPrompt = useAppStore((state) => state.settings.hideStarPrompt)
-	const openModal = useModalStore((state) => state.open)
+	const [youtubeAccountVisible, setYouTubeAccountVisible] = useState(false)
+
+	const { data: youtubeAccount, isPending: youtubeAccountPending } =
+		useYouTubeAccount()
+
 	const syncFailuresSheetRef = useRef<TrueSheet>(null)
 
 	const { data: syncFailures } = useLiveQuery(
@@ -49,8 +55,6 @@ function MyPageContent() {
 	const headerForegroundColor = useSkinForegroundColor()
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 	const cachedProfile = useAppStore((state) => state.bilibiliUserInfo)
-	const account = useAppStore((state) => state.bbplayerAccount)
-	const token = useAppStore((state) => state.bbplayerToken)
 	const { data: personalInfo } = usePersonalInformation()
 	const profile = hasCookie ? (personalInfo ?? cachedProfile) : undefined
 	const activeSkin = useActiveSkin()
@@ -89,14 +93,6 @@ function MyPageContent() {
 					我的
 				</Text>
 				<View style={styles.headerActions}>
-					{!hideStarPrompt && (
-						<IconButton
-							icon='star-outline'
-							accessibilityLabel='去 GitHub 点个 Star'
-							iconColor={headerForegroundColor}
-							onPress={() => openModal('StarPrompt', undefined)}
-						/>
-					)}
 					<IconButton
 						icon='cog-outline'
 						accessibilityLabel='设置'
@@ -119,7 +115,7 @@ function MyPageContent() {
 						gap: isTwoPane ? 32 : 0,
 					}}
 				>
-					<View style={isTwoPane ? { width: 300 } : undefined}>
+					<View style={isTwoPane ? { width: 340 } : undefined}>
 						<View style={styles.accounts}>
 							<Touchable
 								testID='my-bilibili-account'
@@ -127,20 +123,21 @@ function MyPageContent() {
 								accessibilityLabel={
 									hasCookie ? '管理 Bilibili 账号' : '登录 Bilibili 账号'
 								}
-								style={[styles.profile, compact && styles.compactProfile]}
+								style={[
+									styles.accountCard,
+									{ backgroundColor: colors.surfaceVariant },
+								]}
 								onPress={() => router.navigate('/settings/bilibili-account')}
 							>
-								<View
-									style={[
-										styles.avatarWrapper,
-										compact && { width: 48, height: 48 },
-									]}
+								<Text
+									variant='labelLarge'
+									style={styles.accountLabel}
 								>
+									Bilibili 账号
+								</Text>
+								<View style={styles.avatarWrapper}>
 									<Image
-										style={[
-											styles.avatar,
-											compact && { width: 48, height: 48, borderRadius: 24 },
-										]}
+										style={styles.avatar}
 										source={
 											profile?.face
 												? { uri: profile.face }
@@ -151,69 +148,82 @@ function MyPageContent() {
 									{avatarFrame && (
 										<Image
 											source={avatarFrame}
-											style={[
-												styles.avatarFrame,
-												compact && { width: 64, height: 64 },
-											]}
+											style={styles.avatarFrame}
 											contentFit='contain'
 											cachePolicy='memory-disk'
 										/>
 									)}
 								</View>
-								<View style={[styles.profileText, compact && { gap: 2 }]}>
-									<Text
-										variant={compact ? 'titleMedium' : 'titleLarge'}
-										style={styles.bold}
-										numberOfLines={1}
-									>
-										{hasCookie
-											? (profile?.name ?? 'Bilibili 用户')
-											: '登录 Bilibili'}
-									</Text>
-									<Text
-										variant='bodyMedium'
-										style={{ color: colors.onSurfaceVariant }}
-									>
-										{hasCookie
-											? 'Bilibili 账号'
-											: '登录后使用收藏夹、关注与稍后再看'}
-									</Text>
-								</View>
-								{chevron()}
-							</Touchable>
-							<Touchable
-								testID='my-bbplayer-account'
-								accessibilityRole='button'
-								accessibilityLabel='BBPlayer 账号'
-								style={[
-									styles.accountBar,
-									{ backgroundColor: colors.surfaceVariant },
-								]}
-								onPress={() => router.navigate('/settings/account')}
-							>
-								<Icon
-									source='link-variant'
-									size={20}
-									color={colors.onSurfaceVariant}
-								/>
 								<Text
-									variant='titleSmall'
-									style={{ color: colors.onSurfaceVariant }}
+									variant='titleMedium'
+									style={styles.bold}
+									numberOfLines={1}
 								>
-									BBPlayer 账号
+									{hasCookie ? (profile?.name ?? 'Bilibili 用户') : '尚未登录'}
 								</Text>
 								<Text
 									variant='bodySmall'
-									style={[
-										styles.accountStatus,
-										{ color: colors.onSurfaceVariant },
-									]}
-									numberOfLines={1}
+									style={{ color: colors.onSurfaceVariant }}
+									numberOfLines={2}
 								>
-									{token ? (account?.name ?? '已登录') : '未登录'}
+									{hasCookie ? '已连接 · 点击管理' : '连接收藏夹与关注动态'}
 								</Text>
-								{chevron()}
 							</Touchable>
+							{Platform.OS === 'android' && (
+								<Touchable
+									testID='my-youtube-account'
+									accessibilityRole='button'
+									accessibilityLabel={
+										youtubeAccount
+											? '管理 YouTube Music 账号'
+											: '连接 YouTube Music 账号'
+									}
+									style={[
+										styles.accountCard,
+										{ backgroundColor: colors.surfaceVariant },
+									]}
+									onPress={() => setYouTubeAccountVisible(true)}
+								>
+									<Text
+										variant='labelLarge'
+										style={styles.accountLabel}
+									>
+										YouTube Music 账号
+									</Text>
+									<View style={styles.avatarWrapper}>
+										{youtubeAccount?.avatarUrl ? (
+											<Image
+												source={youtubeAccount.avatarUrl}
+												style={styles.avatar}
+												cachePolicy='disk'
+											/>
+										) : (
+											<Icon
+												source='youtube'
+												size={48}
+												color={colors.primary}
+											/>
+										)}
+									</View>
+									<Text
+										variant='titleMedium'
+										style={styles.bold}
+										numberOfLines={1}
+									>
+										{youtubeAccount?.name ??
+											(youtubeAccountPending ? '正在读取账号' : '尚未连接')}
+									</Text>
+									<Text
+										variant='bodySmall'
+										style={{ color: colors.onSurfaceVariant }}
+										numberOfLines={2}
+									>
+										{youtubeAccount
+											? (youtubeAccount.handle ?? '已连接 · 点击管理')
+											: '连接歌单与关注歌手'}
+									</Text>
+								</Touchable>
+							)}
 						</View>
 
 						{!isTwoPane && <ListeningRecordSection compact={compact} />}
@@ -317,6 +327,12 @@ function MyPageContent() {
 				</View>
 			</ScrollView>
 			<SyncFailuresSheet ref={syncFailuresSheetRef} />
+			{Platform.OS === 'android' && (
+				<YouTubeAccountDialog
+					visible={youtubeAccountVisible}
+					onDismiss={() => setYouTubeAccountVisible(false)}
+				/>
+			)}
 		</View>
 	)
 }
@@ -333,34 +349,17 @@ const styles = StyleSheet.create({
 	headerActions: { flexDirection: 'row', alignItems: 'center' },
 	content: { paddingHorizontal: 16 },
 	bold: { fontWeight: 'bold' },
-	accounts: { paddingBottom: 8 },
-	accountBar: {
-		minHeight: 48,
-		paddingHorizontal: 12,
-		paddingVertical: 8,
-		borderRadius: 12,
-		flexDirection: 'row',
-		alignItems: 'center',
-		gap: 8,
-	},
-	accountStatus: { flex: 1, textAlign: 'right' },
-	compactProfile: { minHeight: 72, paddingVertical: 8, gap: 12 },
-	profile: {
-		paddingVertical: 16,
-		flexDirection: 'row',
-		alignItems: 'center',
-		gap: 16,
-		minHeight: 104,
-	},
-	profileText: { flex: 1, gap: 6 },
+	accounts: { flexDirection: 'row', gap: 12, paddingVertical: 8 },
+	accountLabel: { minHeight: 40 },
+	accountCard: { flex: 1, minWidth: 0, padding: 14, borderRadius: 20, gap: 10 },
 	avatarWrapper: {
-		width: 64,
-		height: 64,
+		width: 48,
+		height: 48,
 		alignItems: 'center',
 		justifyContent: 'center',
 	},
-	avatar: { width: 64, height: 64, borderRadius: 32 },
-	avatarFrame: { position: 'absolute', width: 86, height: 86 },
+	avatar: { width: 48, height: 48, borderRadius: 24 },
+	avatarFrame: { position: 'absolute', width: 64, height: 64 },
 })
 
 export default function MyPage() {

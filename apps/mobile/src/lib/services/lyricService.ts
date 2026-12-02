@@ -5,6 +5,7 @@ import type { Span } from '@sentry/react-native'
 import * as FileSystem from 'expo-file-system'
 import { errAsync, okAsync, Result, ResultAsync } from 'neverthrow'
 
+import { cleanVocaloidLyricKeyword } from '@/features/vv/lyricKeyword'
 import { useAppStore } from '@/hooks/stores/useAppStore'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import {
@@ -63,21 +64,8 @@ class LyricService {
 	private requestedPushLyricsTrackId: string | null = null
 	private pushLyricsToOverlaysPromise: Promise<void> | null = null
 
-	private cleanKeyword(keyword: string): string {
-		const priorityRegex = /《(.+?)》|「(.+?)」/
-		const priorityMatch = priorityRegex.exec(keyword)
-
-		if (priorityMatch) {
-			logger.debug('lyrics.keyword.priority_matched', {
-				'lyrics.keyword': priorityMatch[1],
-				'lyrics.marker': priorityMatch[2],
-			})
-
-			return priorityMatch[1] || priorityMatch[2]
-		}
-
-		const replacedKeyword = keyword.replace(/【.*?】|“.*?”/g, '').trim()
-		const result = replacedKeyword.length > 0 ? replacedKeyword : keyword
+	private cleanKeyword(title: string, artistName?: string): string {
+		const result = cleanVocaloidLyricKeyword(title, artistName)
 		logger.debug('lyrics.keyword.cleaned', { 'lyrics.keyword': result })
 
 		return result
@@ -94,7 +82,9 @@ class LyricService {
 		preciseKeyword?: string,
 		source?: 'auto' | 'netease' | 'qqmusic' | 'kugou',
 	) {
-		const keyword = preciseKeyword ?? this.cleanKeyword(track.title)
+		const keyword =
+			preciseKeyword ?? this.cleanKeyword(track.title, track.artist?.name)
+
 		const durationMs = track.duration * 1000
 
 		// Keep track of abort controllers for cancellation

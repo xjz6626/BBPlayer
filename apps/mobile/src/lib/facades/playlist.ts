@@ -494,16 +494,33 @@ export class PlaylistFacade {
 				const artistMap = artistResult.value
 				logger.debug('playlist.batch_add.artists_created')
 
-				const trackResult = await trackSvc.findOrCreateManyTracks(
-					payloads.map((p) => ({
-						...p.track,
-						artistId: artistMap.get(p.artist.remoteId!)?.id,
-					})),
-					'bilibili',
-				)
+				const trackIds: number[] = []
 
-				if (trackResult.isErr()) throw trackResult.error
-				const trackIds = Array.from(trackResult.value.values())
+				if (payloads.some((payload) => payload.track.source === 'youtube')) {
+					// The bulk Bilibili writer has no YouTube metadata support. Use the
+					// source-aware writer within the same transaction for mixed batches.
+					for (const payload of payloads) {
+						const result = await trackSvc.findOrCreateTrack({
+							...payload.track,
+							artistId: artistMap.get(payload.artist.remoteId!)?.id,
+						})
+
+						if (result.isErr()) throw result.error
+						trackIds.push(result.value.id)
+					}
+				} else {
+					const trackResult = await trackSvc.findOrCreateManyTracks(
+						payloads.map((p) => ({
+							...p.track,
+							artistId: artistMap.get(p.artist.remoteId!)?.id,
+						})),
+						'bilibili',
+					)
+
+					if (trackResult.isErr()) throw trackResult.error
+					trackIds.push(...trackResult.value.values())
+				}
+
 				logger.debug('playlist.batch_add.tracks_created')
 
 				const addResult = await playlistSvc.addManyTracksToLocalPlaylist(

@@ -60,7 +60,7 @@ export default function AboutSettingsPage() {
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header>
 				{!split && <Appbar.BackAction onPress={() => router.back()} />}
-				<Appbar.Content title='关于 BBPlayer' />
+				<Appbar.Content title='关于 VVPlayer' />
 			</Appbar.Header>
 			<ScrollView
 				style={styles.scrollView}
@@ -73,12 +73,18 @@ export default function AboutSettingsPage() {
 					mode='flat'
 					style={[styles.hero, { backgroundColor: colors.surfaceVariant }]}
 				>
-					<Text variant='headlineMedium'>BBPlayer</Text>
+					<Text variant='headlineMedium'>VVPlayer</Text>
 					<Text
 						variant='bodyLarge'
 						style={{ color: colors.onSurfaceVariant }}
 					>
-						又一个 Bilibili 音乐播放器
+						中术力口 / 日术力口 / 动漫歌曲双源音乐播放器
+					</Text>
+					<Text
+						variant='bodySmall'
+						style={{ color: colors.onSurfaceVariant }}
+					>
+						基于开源项目 BBPlayer 二次开发
 					</Text>
 					<Text
 						variant='bodySmall'

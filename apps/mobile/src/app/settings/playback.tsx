@@ -15,8 +15,6 @@ import {
 } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import { MenuView } from '@/components/common/FunctionalMenu'
-import IconButton from '@/components/common/IconButton'
 import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
 import UniversalSwitch from '@/components/common/UniversalSwitch'
 import { useSettingsSplit } from '@/components/layout/SettingsNavigation'
@@ -32,7 +30,6 @@ import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import usePreferredAudioQuality from '@/hooks/player/usePreferredAudioQuality'
 import useAppStore from '@/hooks/stores/useAppStore'
 import { useModalStore } from '@/hooks/stores/useModalStore'
-import { useMenuActions } from '@/hooks/ui/useMenuActions'
 import { LIST_ITEM_BORDER_RADIUS } from '@/theme/dimensions'
 import { toastAndLogError } from '@/utils/error-handling'
 
@@ -92,10 +89,6 @@ export default function PlaybackSettingsPage() {
 		}, [canConfigureEqualizer]),
 	)
 
-	const defaultPlayerMode = useAppStore(
-		(state) => state.settings.defaultPlayerMode,
-	)
-
 	const setSettings = useAppStore((state) => state.setSettings)
 
 	const [enablePersistCurrentPosition, setEnablePersistCurrentPosition] =
@@ -108,27 +101,10 @@ export default function PlaybackSettingsPage() {
 		Orpheus.autoplayOnStartEnabled,
 	)
 
-	const setDefaultPlayerMode = (mode: 'music' | 'podcast') => {
-		setSettings({ defaultPlayerMode: mode })
-	}
-
 	const audioQualityLabel = formatAudioQualityLabel(audioQuality)
 
 	const audioQualityDescription =
 		getAudioQualityOption(audioQuality).description
-
-	const menuActions = useMenuActions([
-		{
-			title: '音乐',
-			state: defaultPlayerMode === 'music' ? 'on' : 'off',
-			onPress: () => setDefaultPlayerMode('music'),
-		},
-		{
-			title: '播客',
-			state: defaultPlayerMode === 'podcast' ? 'on' : 'off',
-			onPress: () => setDefaultPlayerMode('podcast'),
-		},
-	])
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -147,20 +123,6 @@ export default function PlaybackSettingsPage() {
 					title='播放行为'
 					first
 				/>
-				<View style={styles.settingRow}>
-					<View style={{ flexShrink: 1 }}>
-						<Text>默认播放器</Text>
-						<Text variant='bodySmall'>
-							仅影响之后开始的播放，歌单可单独设置偏好。
-						</Text>
-					</View>
-					<MenuView {...menuActions}>
-						<IconButton
-							icon='chevron-down'
-							size={20}
-						/>
-					</MenuView>
-				</View>
 				{canConfigureAudioQuality && (
 					<TouchableRipple
 						testID='playback-audio-quality'

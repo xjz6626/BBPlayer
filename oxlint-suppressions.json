@@ -105,11 +105,6 @@
       "count": 1
     }
   },
-  "apps/mobile/src/app/(tabs)/library/[tab].tsx": {
-    "typescript/no-unsafe-enum-assignment": {
-      "count": 2
-    }
-  },
   "apps/mobile/src/app/download.tsx": {
     "anti-slop/require-safety-comment-for-type-assertion": {
       "count": 1
@@ -175,11 +170,6 @@
     }
   },
   "apps/mobile/src/app/playlist/remote/search-result/fav/[query].tsx": {
-    "anti-slop/require-safety-comment-for-type-assertion": {
-      "count": 1
-    }
-  },
-  "apps/mobile/src/app/playlist/remote/search-result/global/[query].tsx": {
     "anti-slop/require-safety-comment-for-type-assertion": {
       "count": 1
     }

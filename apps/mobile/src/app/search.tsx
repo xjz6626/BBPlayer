@@ -13,12 +13,13 @@ import {
 	KeyboardAvoidingView,
 	Platform,
 	Pressable,
+	ScrollView,
 	StyleSheet,
 	ToastAndroid,
 	View,
 } from 'react-native'
 import { useMMKVObject } from 'react-native-mmkv'
-import { Searchbar, Text, useTheme } from 'react-native-paper'
+import { Chip, Searchbar, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -28,6 +29,7 @@ import SearchHistory, {
 	type SearchHistoryItem,
 } from '@/features/search/SearchHistory'
 import SearchSuggestions from '@/features/search/SearchSuggestions'
+import { VV_DISCOVER_TAGS } from '@/features/vv/catalog'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
 import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
@@ -289,7 +291,7 @@ export default function SearchPage() {
 			>
 				<Searchbar
 					ref={searchBarRef}
-					placeholder='搜索 Bilibili / YouTube Music，或粘贴 B 站链接'
+					placeholder='搜索中V / 日V / 动漫歌曲，或粘贴 B站 / YouTube 链接'
 					value={searchQuery}
 					onChangeText={setSearchQuery}
 					onSubmitEditing={() => void handleEnter(searchQuery)}
@@ -325,6 +327,28 @@ export default function SearchPage() {
 							onDismiss={dismissPanel}
 							panelVisible={suggestionsVisible}
 						/>
+						<View style={styles.quickSearch}>
+							<Text variant='titleSmall'>歌姬与术力口速搜</Text>
+							<ScrollView
+								horizontal
+								showsHorizontalScrollIndicator={false}
+								contentContainerStyle={styles.chips}
+							>
+								{VV_DISCOVER_TAGS.map((tag) => (
+									<Chip
+										key={tag.id}
+										onPress={() =>
+											router.push({
+												pathname: '/discover/[tag]',
+												params: { tag: tag.id },
+											})
+										}
+									>
+										{tag.name}
+									</Chip>
+								))}
+							</ScrollView>
+						</View>
 						<View
 							pointerEvents='box-none'
 							style={styles.suggestions}
@@ -344,6 +368,8 @@ export default function SearchPage() {
 }
 
 const styles = StyleSheet.create({
+	quickSearch: { gap: 12, marginTop: 16 },
+	chips: { gap: 8, paddingBottom: 8 },
 	container: { flex: 1 },
 	header: { paddingHorizontal: 16, paddingBottom: 16, minHeight: 56 },
 	title: { fontWeight: 'bold' },

@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { Appbar, Text, useTheme } from 'react-native-paper'
 
 import { YouTubeAccountButton } from '@/features/youtube/YouTubeAccountButton'
-import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
+import { YouTubeCollectionView } from '@/features/youtube/YouTubeCollectionView'
 import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
 
 // A collection detail route, opened from recommendations, the library or search.
@@ -15,6 +15,8 @@ export default function YouTubeCollectionPage() {
 	const params = useLocalSearchParams<{
 		browseId?: string
 		title?: string
+		subtitle?: string
+		coverUrl?: string
 		kind?: string
 		params?: string
 	}>()
@@ -34,16 +36,15 @@ export default function YouTubeCollectionPage() {
 				<YouTubeAccountButton />
 			</Appbar.Header>
 			{params.browseId ? (
-				<YouTubeMusicContent
+				<YouTubeCollectionView
 					key={`${params.browseId}:${params.params ?? ''}`}
-					mode='collection'
 					collection={{
 						kind,
 						browseId: params.browseId,
 						title: params.title ?? '',
 						params: params.params,
-						subtitle: '',
-						coverUrl: null,
+						subtitle: params.subtitle ?? '',
+						coverUrl: params.coverUrl || null,
 					}}
 				/>
 			) : (

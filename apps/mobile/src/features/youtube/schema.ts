@@ -15,6 +15,10 @@ export interface YouTubeRequest {
 	browseId?: string
 	continuation?: string
 	params?: string
+	query?: string
+	videoId?: string
+	isAudioOnly?: boolean
+	enablePersistentPlaylistPanel?: boolean
 	target?: { videoId?: string; playlistId?: string }
 	channelIds?: string[]
 	playlistId?: string

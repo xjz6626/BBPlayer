@@ -97,14 +97,14 @@ const getUniqueIdentifier = () => {
 
 const getAppName = () => {
 	if (IS_DEV) {
-		return 'BBPlayer (Dev)'
+		return 'VVPlayer (Dev)'
 	}
 
 	if (IS_PREVIEW) {
-		return 'BBPlayer (Preview)'
+		return 'VVPlayer (Preview)'
 	}
 
-	return 'BBPlayer'
+	return 'VVPlayer'
 }
 
 // oxlint-disable-next-line @typescript-eslint/no-unused-vars

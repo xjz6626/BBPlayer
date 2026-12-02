@@ -248,6 +248,42 @@ export class BilibiliApi {
 			.map((response) => response?.list ?? [])
 	}
 
+	getRegionDynamicVideos({
+		rid = 30,
+		ps = 20,
+		pn = 1,
+		signal,
+	}: {
+		rid?: number
+		ps?: number
+		pn?: number
+		signal?: AbortSignal
+	} = {}): ResultAsync<BilibiliVideoDetails[], BilibiliApiError> {
+		return this.client
+			.get<{ archives?: BilibiliVideoDetails[] } | null>({
+				endpoint: '/x/web-interface/dynamic/region',
+				params: { rid: String(rid), ps: String(ps), pn: String(pn) },
+				signal,
+			})
+			.map((response) => response?.archives ?? [])
+	}
+
+	getRelatedVideos({
+		bvid,
+		signal,
+	}: {
+		bvid: string
+		signal?: AbortSignal
+	}): ResultAsync<BilibiliVideoDetails[], BilibiliApiError> {
+		return this.client
+			.get<BilibiliVideoDetails[] | null>({
+				endpoint: '/x/web-interface/archive/related',
+				params: { bvid },
+				signal,
+			})
+			.map((response) => response ?? [])
+	}
+
 	/**
 	 * 获取用户收藏夹列表
 	 */
@@ -307,22 +343,27 @@ export class BilibiliApi {
 	searchVideos({
 		keyword,
 		page,
+		tids,
+		order,
 		skipCookie,
 		signal,
 	}: {
 		keyword: string
 		page: number
+		tids?: number | string
+		order?: 'totalrank' | 'click' | 'pubdate' | 'stow'
 		skipCookie?: boolean
 		signal?: AbortSignal
 	}): ResultAsync<
 		{ result: BilibiliSearchVideo[]; numPages: number },
 		BilibiliApiError
 	> {
-		const params = getWbiEncodedParams({
-			keyword,
-			search_type: 'video',
-			page: page.toString(),
-		})
+		const searchParams = { keyword, search_type: 'video', page: String(page) }
+
+		if (tids !== undefined) Object.assign(searchParams, { tids: String(tids) })
+
+		if (order !== undefined) Object.assign(searchParams, { order })
+		const params = getWbiEncodedParams(searchParams)
 
 		return params
 			.andThen((encodedParams) => {

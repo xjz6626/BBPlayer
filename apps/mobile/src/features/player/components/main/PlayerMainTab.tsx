@@ -17,6 +17,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { PlayerControls } from '@/features/player/components/controls/PlayerControls'
+import { getPlayerArtistTarget } from '@/features/vv/playerTargets'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { playbackContextStore$ } from '@/hooks/stores/playbackContextStore'
 import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStore'
@@ -115,14 +116,11 @@ const PlayerMainTab = memo(function PlayerMainTab({
 				onLayout={({ nativeEvent }) => setSize(nativeEvent.layout)}
 			>
 				<TrackInfo
-					onArtistPress={() =>
-						currentTrack.artist?.remoteId
-							? router.navigate({
-									pathname: '/playlist/remote/uploader/[mid]',
-									params: { mid: currentTrack.artist?.remoteId },
-								})
-							: void 0
-					}
+					onArtistPress={() => {
+						const target = getPlayerArtistTarget(currentTrack)
+
+						if (target) router.navigate(target)
+					}}
 					onPressCover={
 						embedded
 							? undefined

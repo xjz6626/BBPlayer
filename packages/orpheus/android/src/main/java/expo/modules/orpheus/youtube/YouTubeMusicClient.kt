@@ -34,8 +34,24 @@ internal object YouTubeMusicClient {
     val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
-    private val endpoints = setOf("browse", "account/account_menu", "like/like", "like/removelike",
+    private val endpoints = setOf("browse", "next", "search", "account/account_menu", "like/like", "like/removelike",
         "subscription/subscribe", "subscription/unsubscribe", "browse/edit_playlist")
+
+    private val publicBrowseIds = setOf("FEmusic_home", "FEmusic_explore", "FEmusic_new_releases")
+
+    internal fun isPublicRequest(endpoint: String, payload: JsonObject, subscriptions: Boolean): Boolean {
+        if (subscriptions) return false
+        if (endpoint == "search" || endpoint == "next") return true
+        if (endpoint != "browse") return false
+        // An explicit private browseId must never become public by adding a continuation.
+        val browseId = (payload["browseId"] as? JsonPrimitive)?.contentOrNull
+            ?: return !payload.containsKey("browseId") && hasContinuation(payload)
+        return browseId in publicBrowseIds || browseId.startsWith("UC") ||
+            browseId.startsWith("MPRE") || (browseId.startsWith("VL") && browseId != "VLLM")
+    }
+
+    private fun hasContinuation(payload: JsonObject): Boolean =
+        (payload["continuation"] as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
 
     fun cookieValue(cookie: String, name: String): String? = cookie.split(';').firstNotNullOfOrNull {
         val pair = it.trim().split('=', limit = 2)
@@ -51,9 +67,10 @@ internal object YouTubeMusicClient {
 
     fun request(session: YouTubeSession?, endpoint: String, payload: JsonObject, subscriptions: Boolean = false): JsonObject {
         require(endpoint in endpoints) { "不支持的 YouTube Music 操作" }
-        require(!subscriptions || (endpoint == "browse" && (payload["browseId"]?.jsonPrimitive?.content == "FEsubscriptions" || "continuation" in payload)))
-        val guestHome = endpoint == "browse" && payload["browseId"]?.jsonPrimitive?.content == "FEmusic_home"
-        if (session == null && !guestHome) throw IOException("请先登录 YouTube Music")
+        val browseId = (payload["browseId"] as? JsonPrimitive)?.contentOrNull
+        require(!subscriptions || (endpoint == "browse" &&
+            (browseId == "FEsubscriptions" || (!payload.containsKey("browseId") && hasContinuation(payload)))))
+        if (session == null && !isPublicRequest(endpoint, payload, subscriptions)) throw IOException("请先登录 YouTube Music")
         val origin = if (subscriptions) "https://www.youtube.com" else "https://music.youtube.com"
         val date = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
         val context = buildJsonObject {

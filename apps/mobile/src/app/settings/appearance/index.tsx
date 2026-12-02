@@ -1,7 +1,14 @@
 import { Orpheus, useSpectrumVisualizerEnabled } from '@bbplayer/orpheus'
+import Color from 'color'
 import { useRouter } from 'expo-router'
 import { Platform, ScrollView, StyleSheet, View } from 'react-native'
-import { Appbar, Text, useTheme } from 'react-native-paper'
+import {
+	Appbar,
+	Icon,
+	Text,
+	TouchableRipple,
+	useTheme,
+} from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { MenuView } from '@/components/common/FunctionalMenu'
@@ -10,9 +17,13 @@ import SettingsSectionTitle from '@/components/common/SettingsSectionTitle'
 import UniversalSwitch from '@/components/common/UniversalSwitch'
 import { useSettingsSplit } from '@/components/layout/SettingsNavigation'
 import ThemeSection from '@/features/theme/ThemeSection'
+import { SceneFilterBar } from '@/features/vv/components/SceneFilterBar'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import useAppStore from '@/hooks/stores/useAppStore'
+import useSkinStore from '@/hooks/stores/useSkinStore'
+import useActiveSkin from '@/hooks/theme/useActiveSkin'
 import { useMenuActions } from '@/hooks/ui/useMenuActions'
+import { VV_ACCENT_PRESETS } from '@/lib/theme/vvColorPresets'
 
 export default function AppearanceSettingsPage() {
 	const router = useRouter()
@@ -26,6 +37,11 @@ export default function AppearanceSettingsPage() {
 	)
 
 	const themeMode = useAppStore((state) => state.settings.themeMode)
+	const accentPreset = useAppStore((state) => state.settings.accentPreset)
+	const defaultVVScene = useAppStore((state) => state.settings.defaultVVScene)
+	const activeSkin = useActiveSkin()
+	const activeSkinIndex = useSkinStore((state) => state.activeSkinIndex)
+	const skinHasAccent = !!activeSkin?.skins[activeSkinIndex]?.colors?.color
 
 	const nowPlayingBarStyle = useAppStore(
 		(state) => state.settings.nowPlayingBarStyle,
@@ -88,9 +104,88 @@ export default function AppearanceSettingsPage() {
 				]}
 			>
 				<SettingsSectionTitle
-					title='显示'
+					title='VVPlayer 角色主题色'
 					first
 				/>
+				<ScrollView
+					horizontal
+					showsHorizontalScrollIndicator={false}
+					contentContainerStyle={styles.presets}
+				>
+					{VV_ACCENT_PRESETS.map((preset) => {
+						const selected = accentPreset === preset.id
+						const swatchColor = preset.color ?? colors.primary
+
+						const foreground =
+							Color(swatchColor).contrast(Color('#FFFFFF')) >= 4.5
+								? '#FFFFFF'
+								: '#000000'
+
+						return (
+							<TouchableRipple
+								key={preset.id}
+								style={styles.preset}
+								onPress={() => setSettings({ accentPreset: preset.id })}
+								accessibilityRole='radio'
+								accessibilityLabel={
+									preset.id === 'system'
+										? '跟随系统 Material You'
+										: preset.label
+								}
+								accessibilityState={{ checked: selected }}
+								testID={`accent-preset-${preset.id}`}
+							>
+								<View style={styles.presetContent}>
+									<View
+										style={[
+											styles.swatchRing,
+											{
+												borderColor: selected ? colors.primary : 'transparent',
+											},
+										]}
+									>
+										<View
+											style={[styles.swatch, { backgroundColor: swatchColor }]}
+										>
+											{selected || preset.id === 'system' ? (
+												<Icon
+													source={selected ? 'check' : 'theme-light-dark'}
+													size={24}
+													color={foreground}
+												/>
+											) : null}
+										</View>
+									</View>
+									<Text variant='labelMedium'>{preset.label}</Text>
+								</View>
+							</TouchableRipple>
+						)
+					})}
+				</ScrollView>
+				<Text
+					variant='bodySmall'
+					style={styles.themeHint}
+				>
+					{pureWhiteBackground
+						? '纯白背景已生效；关闭后将使用所选角色主题色。'
+						: skinHasAccent
+							? '当前装扮皮肤的主色优先；停用装扮后将使用所选角色主题色。'
+							: '角色主题色即时生效；跟随系统使用 Material You，系统不支持时使用默认色。'}
+				</Text>
+				<SettingsSectionTitle title='默认发现场景' />
+				<Text
+					variant='bodySmall'
+					style={styles.themeHint}
+				>
+					打开首页与推荐页时优先展示
+				</Text>
+				<View style={styles.sceneOptions}>
+					<SceneFilterBar
+						scene={defaultVVScene}
+						onSceneChange={(scene) => setSettings({ defaultVVScene: scene })}
+					/>
+				</View>
+				<SettingsSectionTitle title='显示' />
 				<View style={styles.settingRow}>
 					<View style={styles.settingTextContainer}>
 						<Text>纯白背景</Text>
@@ -165,6 +260,19 @@ export default function AppearanceSettingsPage() {
 }
 
 const styles = StyleSheet.create({
+	presets: { gap: 8, paddingVertical: 12 },
+	preset: { borderRadius: 16 },
+	presetContent: { alignItems: 'center', gap: 8, padding: 4, minWidth: 64 },
+	swatchRing: { borderWidth: 2, borderRadius: 30, padding: 3 },
+	swatch: {
+		width: 44,
+		height: 44,
+		borderRadius: 22,
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
+	themeHint: { marginTop: 8 },
+	sceneOptions: { marginHorizontal: -16, marginTop: 12 },
 	container: {
 		flex: 1,
 	},

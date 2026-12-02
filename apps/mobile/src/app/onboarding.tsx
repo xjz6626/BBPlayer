@@ -1,6 +1,12 @@
 import { router } from 'expo-router'
 import { useCallback, useState } from 'react'
-import { StyleSheet, useWindowDimensions, View } from 'react-native'
+import {
+	Platform,
+	ScrollView,
+	StyleSheet,
+	useWindowDimensions,
+	View,
+} from 'react-native'
 import { Icon, Text, useTheme } from 'react-native-paper'
 import Animated, {
 	useAnimatedStyle,
@@ -10,6 +16,10 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import Button from '@/components/common/Button'
+import {
+	useYouTubeAccount,
+	YouTubeAccountDialog,
+} from '@/features/youtube/YouTubeAccountDialog'
 import usePreventRemove from '@/hooks/router/usePreventRemove'
 import { storage } from '@/utils/mmkv'
 
@@ -19,7 +29,7 @@ function WelcomeSlide() {
 	const { colors } = useTheme()
 
 	return (
-		<View style={slideStyles.content}>
+		<ScrollView contentContainerStyle={slideStyles.content}>
 			<Animated.Image
 				source={require('../../assets/images/icon.png')}
 				style={slideStyles.logo}
@@ -35,15 +45,15 @@ function WelcomeSlide() {
 				variant='headlineLarge'
 				style={[slideStyles.brand, { color: colors.primary }]}
 			>
-				BBPlayer
+				VVPlayer
 			</Text>
 			<Text
 				variant='bodyLarge'
 				style={[slideStyles.desc, { color: colors.onSurfaceVariant }]}
 			>
-				你的 BiliBili 音乐伴侣{'\n'}开源 · 简洁 · 纯粹
+				专为中术力口、日术力口与动漫歌曲打造的双源音乐播放器
 			</Text>
-		</View>
+		</ScrollView>
 	)
 }
 
@@ -51,7 +61,7 @@ function DisclaimerSlide() {
 	const { colors } = useTheme()
 
 	return (
-		<View style={slideStyles.content}>
+		<ScrollView contentContainerStyle={slideStyles.content}>
 			<Icon
 				source='shield-alert'
 				size={ICON_SIZE}
@@ -67,16 +77,18 @@ function DisclaimerSlide() {
 				variant='bodyLarge'
 				style={[slideStyles.desc, { color: colors.onSurfaceVariant }]}
 			>
-				虽然开发者尽力负责任地调用 BiliBili API，但
+				VVPlayer 通过 Bilibili 与 YouTube Music 提供双源播放。Bilibili
+				登录信息仅保存在本机；YouTube Music
+				会话在本机加密保存。登录信息不上传给开发者，退出对应账号后清除。{'\n\n'}
+				使用第三方接口
 				<Text style={{ fontWeight: '800', color: colors.error }}>
 					{' 仍不保证 '}
 				</Text>
-				您的账号安全无虞。{'\n\n'}
-				您可能会遇到包括但不限于：账号被风控、短期封禁乃至永久封禁等风险。请权衡利弊后再选择登录。
+				账号安全无虞，仍可能遇到账号风控或封禁，请权衡后选择连接账号。
 				{'\n\n'}
-				选择「游客模式」仍可使用本地播放列表、搜索、查看合集等大部分功能。
+				游客模式也可发现中V、日V与动漫歌曲，使用搜索与本地歌单；连接账号后可使用对应平台的收藏与关注动态。
 			</Text>
-		</View>
+		</ScrollView>
 	)
 }
 
@@ -90,9 +102,11 @@ function StartSlide({
 	onGuest: () => void
 }) {
 	const { colors } = useTheme()
+	const [accountVisible, setAccountVisible] = useState(false)
+	const { data: account } = useYouTubeAccount()
 
 	return (
-		<View style={slideStyles.content}>
+		<ScrollView contentContainerStyle={slideStyles.content}>
 			<Icon
 				source='rocket-launch'
 				size={ICON_SIZE}
@@ -113,7 +127,7 @@ function StartSlide({
 					style={slideStyles.startButton}
 					contentStyle={slideStyles.startButtonContent}
 				>
-					扫码登录
+					Bilibili 扫码登录
 				</Button>
 				<Button
 					testID='onboarding-phone-login'
@@ -123,8 +137,20 @@ function StartSlide({
 					style={slideStyles.startButton}
 					contentStyle={slideStyles.startButtonContent}
 				>
-					手机号登录
+					Bilibili 手机号登录
 				</Button>
+				{Platform.OS === 'android' && (
+					<Button
+						testID='onboarding-youtube-login'
+						mode='outlined'
+						onPress={() => setAccountVisible(true)}
+						icon='youtube'
+						style={slideStyles.startButton}
+						contentStyle={slideStyles.startButtonContent}
+					>
+						{account ? '管理 YouTube Music 账号' : '连接 YouTube Music'}
+					</Button>
+				)}
 				<Button
 					mode='outlined'
 					testID='onboarding-guest'
@@ -132,10 +158,16 @@ function StartSlide({
 					style={slideStyles.guestButton}
 					contentStyle={slideStyles.startButtonContent}
 				>
-					游客模式
+					{account ? '进入 VVPlayer' : '游客模式'}
 				</Button>
 			</View>
-		</View>
+			{Platform.OS === 'android' && (
+				<YouTubeAccountDialog
+					visible={accountVisible}
+					onDismiss={() => setAccountVisible(false)}
+				/>
+			)}
+		</ScrollView>
 	)
 }
 
@@ -202,7 +234,7 @@ export default function OnboardingPage() {
 				</Button>
 			)}
 
-			<View style={styles.slideContainer}>
+			<View style={[styles.slideContainer, { paddingTop: insets.top + 24 }]}>
 				<Animated.View
 					style={[styles.row, { width: width * 3 }, animatedRowStyle]}
 				>
@@ -300,10 +332,11 @@ const styles = StyleSheet.create({
 
 const slideStyles = StyleSheet.create({
 	content: {
-		flex: 1,
+		flexGrow: 1,
 		alignItems: 'center',
 		justifyContent: 'center',
 		paddingHorizontal: 32,
+		paddingVertical: 24,
 	},
 	logo: {
 		width: 120,

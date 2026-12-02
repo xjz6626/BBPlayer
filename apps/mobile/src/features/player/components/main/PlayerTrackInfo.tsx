@@ -11,6 +11,9 @@ import { Button, Text, TouchableRipple, useTheme } from 'react-native-paper'
 import IconButton from '@/components/common/IconButton'
 import SkinThumbUpBurst from '@/components/theme/SkinThumbUpBurst'
 import { SpectrumVisualizer } from '@/features/player/components/visuals/SpectrumVisualizer'
+import { useYouTubePlayerActions } from '@/features/player/hooks/useYouTubePlayerActions'
+import { SourceBadge } from '@/features/vv/components/SourceBadge'
+import { YouTubeAccountDialog } from '@/features/youtube/YouTubeAccountDialog'
 import { useToggleDefaultFavorite } from '@/hooks/mutations/bilibili/favorite'
 import { useModifyUserRelation } from '@/hooks/mutations/bilibili/user'
 import { useThumbUpVideo } from '@/hooks/mutations/bilibili/video'
@@ -48,6 +51,7 @@ export function TrackInfo({
 	const isDark: boolean = colorScheme === 'dark'
 
 	const currentTrack = useCurrentTrack()
+	const youtube = useYouTubePlayerActions(currentTrack)
 	const isPlaying = useIsPlaying()
 	const [isTitleExpanded, setIsTitleExpanded] = useState(false)
 	const [favoriteBurstSignal, setFavoriteBurstSignal] = useState(0)
@@ -314,8 +318,8 @@ export function TrackInfo({
 								{currentTrack.title}
 							</Text>
 						</TouchableRipple>
-						{currentTrack.artist?.name && (
-							<View style={styles.artistRow}>
+						<View style={styles.artistRow}>
+							{currentTrack.artist?.name && (
 								<TouchableRipple
 									testID='player-artist'
 									onPress={onArtistPress}
@@ -329,19 +333,35 @@ export function TrackInfo({
 										{currentTrack.artist.name}
 									</Text>
 								</TouchableRipple>
-								{canFollow && (
-									<Button
-										compact
-										mode={isFollowed ? 'text' : 'outlined'}
-										disabled={isRelationPending || isRelationMutationPending}
-										onPress={onFollowPress}
-										style={styles.followButton}
-									>
-										{isFollowed ? '已关注' : '关注'}
-									</Button>
-								)}
-							</View>
-						)}
+							)}
+							{(currentTrack.source === 'bilibili' ||
+								currentTrack.source === 'youtube') && (
+								<SourceBadge source={currentTrack.source} />
+							)}
+							{youtube.canFollow && (
+								<Button
+									testID='player-youtube-follow'
+									compact
+									mode={youtube.followed ? 'text' : 'outlined'}
+									disabled={youtube.followPending}
+									onPress={youtube.toggleFollow}
+									style={styles.followButton}
+								>
+									{youtube.followed ? '已关注' : '关注'}
+								</Button>
+							)}
+							{canFollow && (
+								<Button
+									compact
+									mode={isFollowed ? 'text' : 'outlined'}
+									disabled={isRelationPending || isRelationMutationPending}
+									onPress={onFollowPress}
+									style={styles.followButton}
+								>
+									{isFollowed ? '已关注' : '关注'}
+								</Button>
+							)}
+						</View>
 					</View>
 					{isBilibiliVideo && (
 						<View style={styles.thumbUpButtonContainer}>
@@ -368,8 +388,34 @@ export function TrackInfo({
 							/>
 						</View>
 					)}
+					{youtube.isYouTube && (
+						<View style={styles.thumbUpButtonContainer}>
+							<IconButton
+								testID='player-youtube-like'
+								accessibilityLabel={youtube.liked ? '取消喜欢' : '喜欢歌曲'}
+								icon={youtube.liked ? 'heart' : 'heart-outline'}
+								size={24}
+								iconColor={
+									youtube.liked ? colors.error : colors.onSurfaceVariant
+								}
+								disabled={youtube.likePending}
+								onPress={youtube.toggleLike}
+							/>
+							<IconButton
+								testID='player-youtube-add-to-playlist'
+								accessibilityLabel='添加到 YouTube Music 歌单'
+								icon='playlist-plus'
+								iconColor={colors.onSurfaceVariant}
+								onPress={youtube.addToPlaylist}
+							/>
+						</View>
+					)}
 				</View>
 			</View>
+			<YouTubeAccountDialog
+				visible={youtube.accountVisible}
+				onDismiss={youtube.dismissAccount}
+			/>
 		</View>
 	)
 }

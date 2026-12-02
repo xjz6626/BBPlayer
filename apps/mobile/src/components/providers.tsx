@@ -52,6 +52,7 @@ import {
 	buildPureWhitePaperColors,
 } from '@/lib/theme/material3Colors'
 import type { AppSkin } from '@/lib/theme/types'
+import { applyVVAccentPreset } from '@/lib/theme/vvColorPresets'
 import { storage } from '@/utils/mmkv'
 import { mmkv } from '@/utils/mmkv-instance'
 
@@ -205,6 +206,7 @@ export default function AppProviders({ children }: { children: ReactNode }) {
 			Orpheus.isNotificationArtworkEnabled = !pureWhiteBackground
 	}, [pureWhiteBackground])
 	const themeMode = useAppStore((state) => state.settings.themeMode)
+	const accentPreset = useAppStore((state) => state.settings.accentPreset)
 	const activeSkin = useLoadActiveSkin()
 	const activeSkinIndex = useSkinStore((state) => state.activeSkinIndex)
 	const skinColorScheme = getActiveSkinColorScheme(activeSkin, activeSkinIndex)
@@ -239,16 +241,26 @@ export default function AppProviders({ children }: { children: ReactNode }) {
 			appliedColorSchemePreference === colorSchemePreference,
 		)
 
+		const skinColors = applySkinAccent(
+			baseColors,
+			activeSkin,
+			activeSkinIndex,
+			colorScheme === 'dark',
+		)
+
 		return {
 			...baseTheme,
-			colors: applySkinAccent(
-				baseColors,
-				activeSkin,
-				activeSkinIndex,
-				colorScheme === 'dark',
-			),
+			colors:
+				skinColors !== baseColors
+					? skinColors
+					: applyVVAccentPreset(
+							baseColors,
+							accentPreset,
+							colorScheme === 'dark',
+						),
 		}
 	}, [
+		accentPreset,
 		activeSkin,
 		activeSkinIndex,
 		appliedColorSchemePreference,

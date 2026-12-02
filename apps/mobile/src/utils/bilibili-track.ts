@@ -9,7 +9,8 @@ export const mapBilibiliVideoDetailsToTrack = (
 ): BilibiliTrack => {
 	const timestamp = video.pubdate * 1000
 	const date = new Date(timestamp)
-	const isMultiPage = video.pages.length > 1
+	// Ranking, region and related responses omit the pages array.
+	const isMultiPage = (video.pages?.length ?? 0) > 1
 
 	return {
 		id: video.aid,

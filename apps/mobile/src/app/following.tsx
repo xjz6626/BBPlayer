@@ -1,4 +1,5 @@
 import { LegendList } from '@legendapp/list/react-native'
+import { Image } from 'expo-image'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -10,10 +11,13 @@ import {
 } from 'react-native'
 import {
 	Appbar,
+	Avatar,
+	Button as PaperButton,
 	Chip,
 	Searchbar,
 	SegmentedButtons,
 	Text,
+	TouchableRipple,
 	useTheme,
 } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -23,7 +27,16 @@ import Button from '@/components/common/Button'
 import { FollowingGroupsSkeleton } from '@/features/following/components/FollowingGroupsSkeleton'
 import { FollowingListItem } from '@/features/following/components/FollowingListItem'
 import { FollowingListSkeleton } from '@/features/following/components/FollowingListSkeleton'
-import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
+import {
+	getSubscribedArtistList,
+	subscribeYouTubeArtist,
+	youtubeCloudKey,
+} from '@/features/youtube/api'
+import type { YouTubeCollectionItem } from '@/features/youtube/types'
+import {
+	useYouTubeAccount,
+	YouTubeAccountDialog,
+} from '@/features/youtube/YouTubeAccountDialog'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
 	useBilibiliRelationAccount,
@@ -34,6 +47,214 @@ import { useScreenTransitionReady } from '@/hooks/router/useScreenTransitionRead
 import useAppStore from '@/hooks/stores/useAppStore'
 import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
 import { useDebouncedValue } from '@/hooks/utils/useDebouncedValue'
+import { useTracedMutation, useTracedQuery } from '@/hooks/utils/useTracedQuery'
+import { queryClient } from '@/lib/config/queryClient'
+import { toastAndLogError } from '@/utils/error-handling'
+import toast from '@/utils/toast'
+
+function YouTubeFollowingContent() {
+	const router = useRouter()
+	const { colors } = useTheme()
+	const insets = useSafeAreaInsets()
+	const haveTrack = useCurrentTrack()
+	const { data: account, isPending: accountPending } = useYouTubeAccount()
+	const [accountVisible, setAccountVisible] = useState(false)
+	const [searchQuery, setSearchQuery] = useState('')
+	const keyword = useDebouncedValue(searchQuery.trim().toLocaleLowerCase())
+
+	const artists = useTracedQuery({
+		span: { name: 'youtube.following.artists' },
+		queryKey: [
+			...youtubeCloudKey,
+			'subscribed-artists',
+			account?.revision ?? 'guest',
+		],
+		queryFn: ({ signal }) => getSubscribedArtistList(signal),
+		enabled: !!account,
+		staleTime: 5 * 60 * 1000,
+	})
+
+	const refetch = artists.refetch
+
+	useFocusEffect(
+		useCallback(() => {
+			if (account) void refetch()
+		}, [account, refetch]),
+	)
+
+	const unsubscribe = useTracedMutation({
+		span: { name: 'youtube.following.unsubscribe' },
+		mutationFn: (artist: YouTubeCollectionItem) =>
+			subscribeYouTubeArtist(artist.browseId, false),
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: youtubeCloudKey })
+			toast.success('已取消关注')
+		},
+		onError: (error) =>
+			toastAndLogError('取消关注失败，请重试', error, 'YouTube.Following'),
+	})
+
+	const filteredArtists = useMemo(
+		() =>
+			artists.data?.artists.filter(
+				(artist) =>
+					!keyword ||
+					`${artist.title} ${artist.subtitle}`
+						.toLocaleLowerCase()
+						.includes(keyword),
+			) ?? [],
+		[artists.data, keyword],
+	)
+
+	return (
+		<View style={styles.container}>
+			{accountPending ? (
+				<FollowingListSkeleton />
+			) : !account ? (
+				<View style={styles.state}>
+					<Text>连接 YouTube Music 账号后查看已关注歌手</Text>
+					<Button
+						testID='youtube-following-login'
+						mode='contained'
+						icon='youtube'
+						onPress={() => setAccountVisible(true)}
+					>
+						连接 YouTube Music
+					</Button>
+				</View>
+			) : (
+				<>
+					<View style={styles.filters}>
+						<Searchbar
+							testID='youtube-following-search'
+							mode='bar'
+							placeholder='搜索已关注的歌手'
+							value={searchQuery}
+							onChangeText={setSearchQuery}
+							onClearIconPress={() => setSearchQuery('')}
+						/>
+						<Text
+							variant='labelMedium'
+							style={styles.count}
+						>
+							已关注 · {artists.data?.artists.length ?? 0}
+						</Text>
+					</View>
+					{artists.isPending ? (
+						<FollowingListSkeleton />
+					) : artists.isError && !artists.data ? (
+						<View style={styles.state}>
+							<Text>加载关注歌手失败</Text>
+							<Button onPress={() => void refetch()}>重试</Button>
+						</View>
+					) : (
+						<LegendList
+							data={filteredArtists}
+							style={styles.list}
+							estimatedItemSize={88}
+							recycleItems
+							maintainVisibleContentPosition={false}
+							keyboardShouldPersistTaps='handled'
+							keyboardDismissMode='on-drag'
+							keyExtractor={(artist) => artist.browseId}
+							contentContainerStyle={{
+								paddingBottom: insets.bottom + (haveTrack ? 86 : 16),
+							}}
+							renderItem={({ item }) => (
+								<View
+									style={[
+										styles.artistCard,
+										{ backgroundColor: colors.surfaceVariant },
+									]}
+								>
+									<TouchableRipple
+										style={styles.artistLink}
+										testID={`youtube-following-${item.browseId}`}
+										accessibilityRole='button'
+										accessibilityLabel={`查看歌手 ${item.title}`}
+										onPress={() =>
+											router.push({
+												pathname: '/youtube-music',
+												params: {
+													kind: 'artist',
+													browseId: item.browseId,
+													title: item.title,
+												},
+											})
+										}
+									>
+										<View style={styles.artistInfo}>
+											{item.coverUrl ? (
+												<Image
+													source={item.coverUrl}
+													style={styles.artistAvatar}
+													recyclingKey={item.browseId}
+												/>
+											) : (
+												<Avatar.Icon
+													size={48}
+													icon='account-music'
+												/>
+											)}
+											<View style={styles.artistText}>
+												<Text
+													variant='titleMedium'
+													numberOfLines={1}
+												>
+													{item.title}
+												</Text>
+												<Text
+													variant='bodySmall'
+													numberOfLines={1}
+													style={{ color: colors.onSurfaceVariant }}
+												>
+													{item.subtitle || 'YouTube Music 歌手'}
+												</Text>
+											</View>
+										</View>
+									</TouchableRipple>
+									<PaperButton
+										compact
+										disabled={unsubscribe.isPending}
+										accessibilityLabel={`取消关注 ${item.title}`}
+										onPress={() => unsubscribe.mutate(item)}
+									>
+										取消关注
+									</PaperButton>
+								</View>
+							)}
+							ListHeaderComponent={
+								artists.isError ? (
+									<Button onPress={() => void refetch()}>
+										刷新失败，点击重试
+									</Button>
+								) : null
+							}
+							ListEmptyComponent={
+								<Text style={styles.count}>
+									{keyword
+										? '没有找到匹配的歌手'
+										: '还没有关注歌手，去发现喜欢的音乐人吧'}
+								</Text>
+							}
+							refreshControl={
+								<RefreshControl
+									refreshing={artists.isRefetching}
+									colors={[colors.primary]}
+									onRefresh={() => void refetch()}
+								/>
+							}
+						/>
+					)}
+				</>
+			)}
+			<YouTubeAccountDialog
+				visible={accountVisible}
+				onDismiss={() => setAccountVisible(false)}
+			/>
+		</View>
+	)
+}
 
 function BilibiliFollowingContent() {
 	const isListReady = useScreenTransitionReady()
@@ -144,18 +365,20 @@ function BilibiliFollowingContent() {
 											? ` · ${totalFollowings}`
 											: ''}
 									</Chip>
-									{groups.data
-										?.filter((group) => group.tagid !== -20)
-										.map((group) => (
-											<Chip
-												testID='following-group'
-												key={group.tagid}
-												selected={tagId === group.tagid}
-												onPress={() => setSelectedTagId(group.tagid)}
-											>
-												{group.name} · {group.count}
-											</Chip>
-										))}
+									{groups.data?.flatMap((group) =>
+										group.tagid === -20
+											? []
+											: [
+													<Chip
+														testID='following-group'
+														key={group.tagid}
+														selected={tagId === group.tagid}
+														onPress={() => setSelectedTagId(group.tagid)}
+													>
+														{group.name} · {group.count}
+													</Chip>,
+												],
+									)}
 								</ScrollView>
 							)}
 							{groups.isError && (
@@ -295,7 +518,7 @@ export default function FollowingPage() {
 				/>
 			) : null}
 			{source === 'youtube' ? (
-				<YouTubeMusicContent mode='artists' />
+				<YouTubeFollowingContent />
 			) : (
 				<BilibiliFollowingContent />
 			)}
@@ -304,6 +527,23 @@ export default function FollowingPage() {
 }
 
 const styles = StyleSheet.create({
+	artistCard: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		marginHorizontal: 16,
+		marginBottom: 8,
+		paddingRight: 4,
+		borderRadius: 16,
+	},
+	artistLink: { flex: 1, borderRadius: 16 },
+	artistInfo: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		padding: 12,
+		gap: 12,
+	},
+	artistAvatar: { width: 48, height: 48, borderRadius: 24 },
+	artistText: { flex: 1, minWidth: 0, gap: 4 },
 	container: { flex: 1 },
 	sourceTabs: { marginHorizontal: 16, marginBottom: 8 },
 	list: { flex: 1 },

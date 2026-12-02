@@ -15,18 +15,31 @@ export const recommendationQueryKeys = {
 		] as const,
 }
 
-export const useBilibiliMusicRecommendations = () => {
-	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
+export const useBilibiliMusicRecommendations = (enabled = true) => {
+	const identity = useAppStore((state) =>
+		state.hasBilibiliCookie()
+			? (state.bilibiliUserInfo?.mid ?? 'member')
+			: 'guest',
+	)
 
 	return useTracedInfiniteQuery({
 		span: { name: 'bilibili.recommendation.request' },
-		queryKey: recommendationQueryKeys.music(),
+		queryKey: [...recommendationQueryKeys.music(), identity],
 		queryFn: ({ pageParam, signal }) =>
 			getBilibiliMusicRecommendations({ freshIndex: pageParam, signal }),
 		initialPageParam: 1,
-		getNextPageParam: (_lastPage, _allPages, lastPageParam) =>
-			lastPageParam + 1,
-		enabled: hasCookie,
+		getNextPageParam: (lastPage, pages, lastPageParam) => {
+			const seen = new Set(
+				pages
+					.slice(0, -1)
+					.flatMap((page) => page.map((item) => item.detail.bvid)),
+			)
+
+			return lastPage.some((item) => !seen.has(item.detail.bvid))
+				? lastPageParam + 1
+				: undefined
+		},
+		enabled,
 		staleTime: 5 * 60 * 1000,
 	})
 }

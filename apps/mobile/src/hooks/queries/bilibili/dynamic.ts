@@ -19,7 +19,7 @@ export const dynamicFeedQueryKeys = {
 	update: () => [...dynamicFeedQueryKeys.all, 'update'] as const,
 }
 
-export const useBilibiliDynamicFeed = (hostMid?: number) => {
+export const useBilibiliDynamicFeed = (hostMid?: number, enabled = true) => {
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
 	return useTracedInfiniteQuery({
@@ -34,9 +34,11 @@ export const useBilibiliDynamicFeed = (hostMid?: number) => {
 				}),
 			),
 		initialPageParam: '',
-		getNextPageParam: (lastPage) =>
-			lastPage.has_more && lastPage.offset ? lastPage.offset : undefined,
-		enabled: hasCookie,
+		getNextPageParam: (lastPage, _pages, _param, params) =>
+			lastPage.has_more && lastPage.offset && !params.includes(lastPage.offset)
+				? lastPage.offset
+				: undefined,
+		enabled: hasCookie && enabled,
 		staleTime: 60 * 1000,
 	})
 }

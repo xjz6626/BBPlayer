@@ -1,7 +1,4 @@
-import { WeeklyHeatMap } from '@bbplayer/heatmap'
 import type { TrueSheet } from '@lodev09/react-native-true-sheet'
-import Color from 'color'
-import dayjs from 'dayjs'
 import { eq } from 'drizzle-orm'
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite'
 import { Image } from 'expo-image'
@@ -10,23 +7,20 @@ import {
 	useCallback,
 	useDeferredValue,
 	useEffect,
-	useMemo,
 	useRef,
 	useState,
 } from 'react'
 import {
 	Keyboard,
 	Platform,
-	ScrollView,
 	StyleSheet,
 	ToastAndroid,
 	View,
 } from 'react-native'
 import { Touchable } from 'react-native-gesture-handler'
 import { useMMKVObject } from 'react-native-mmkv'
-import { Icon, Searchbar, Text, useTheme } from 'react-native-paper'
+import { Searchbar, Text, useTheme } from 'react-native-paper'
 import { useAnimatedRef } from 'react-native-reanimated'
-import Animated from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -38,15 +32,9 @@ import SearchSuggestions, {
 	type SearchHistoryItem,
 } from '@/features/home/SearchSuggestions'
 import { SyncFailuresSheet } from '@/features/playlist/local/components/SyncFailuresSheet'
-import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
-import { usePlaylistMenu } from '@/features/playlist/remote/hooks/usePlaylistMenu'
-import { useRemotePlaylist } from '@/features/playlist/remote/hooks/useRemotePlaylist'
+import { HomeDiscoverContent } from '@/features/vv/components/HomeDiscoverContent'
 import { YouTubeAccountButton } from '@/features/youtube/YouTubeAccountButton'
-import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
-import { useBilibiliMusicRecommendations } from '@/hooks/queries/bilibili/recommendation'
 import { usePersonalInformation } from '@/hooks/queries/bilibili/user'
-import { usePlayHistoryHeatmap } from '@/hooks/queries/playHistory'
-import { useRecentPlaylists } from '@/hooks/queries/useRecentPlaylists'
 import useAppStore from '@/hooks/stores/useAppStore'
 import useSkinStore from '@/hooks/stores/useSkinStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
@@ -54,12 +42,7 @@ import { useAppIncomingShare } from '@/hooks/useAppIncomingShare'
 import db from '@/lib/db/db'
 import * as schema from '@/lib/db/schema'
 import { markPerfInteractive } from '@/lib/performance'
-import { mapBilibiliVideoDetailsToTrack } from '@/utils/bilibili-track'
 import { toastAndLogError } from '@/utils/error-handling'
-import {
-	getPlayHistoryHeatmapRange,
-	PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON,
-} from '@/utils/playHistoryDateRange'
 import {
 	matchSearchStrategies,
 	navigateWithSearchStrategy,
@@ -99,8 +82,6 @@ function HomePage() {
 	const { resolvedSharedPayloads, isResolving, clearSharedPayloads } =
 		useAppIncomingShare()
 
-	const hasBilibiliCookie = useAppStore((state) => state.hasBilibiliCookie)
-
 	const enableMinimalistMode = useAppStore(
 		(state) => state.settings.enableMinimalistMode,
 	)
@@ -115,8 +96,6 @@ function HomePage() {
 	const syncFailuresSheetRef = useRef<TrueSheet>(null)
 
 	const { data: personalInfo } = usePersonalInformation()
-	const heatmapRange = getPlayHistoryHeatmapRange()
-	const { data: heatmapData } = usePlayHistoryHeatmap(heatmapRange)
 
 	const { data: syncFailures } = useLiveQuery(
 		db
@@ -127,19 +106,6 @@ function HomePage() {
 	)
 
 	const hasSyncFailures = (syncFailures?.length ?? 0) > 0
-
-	const { data: recentPlaylists } = useRecentPlaylists()
-	const { data: recommendationData } = useBilibiliMusicRecommendations()
-	const { playTrack } = useRemotePlaylist()
-	const trackMenuItems = usePlaylistMenu(playTrack)
-
-	const recommendations = useMemo(() => {
-		const items = recommendationData?.pages.flat() ?? []
-
-		return Array.from(
-			new Map(items.map((item) => [item.detail.bvid, item])).values(),
-		).slice(0, 8)
-	}, [recommendationData])
 
 	useEffect(() => {
 		void markPerfInteractive()
@@ -321,6 +287,7 @@ function HomePage() {
 			{/*顶部欢迎区域*/}
 			<View
 				style={{
+					flex: 1,
 					paddingTop: insets.top,
 				}}
 			>
@@ -330,15 +297,16 @@ function HomePage() {
 						{ paddingHorizontal: 16, height: 56 },
 					]}
 				>
-					<View>
+					<View style={{ flex: 1, minWidth: 0 }}>
 						<Text
 							variant='headlineSmall'
 							style={styles.headline}
 						>
-							BBPlayer
+							VVPlayer
 						</Text>
 						<Text
 							variant='bodyMedium'
+							numberOfLines={1}
 							style={{ color: colors.onSurfaceVariant }}
 						>
 							{greeting}，{personalInfo?.name || '陌生人'}
@@ -387,7 +355,9 @@ function HomePage() {
 					<View style={styles.searchbarContainer}>
 						<View ref={searchBarRef}>
 							<Searchbar
-								placeholder={'搜索 Bilibili / YouTube Music，或粘贴 B 站链接'}
+								placeholder={
+									'搜索中V / 日V / 动漫歌曲，或粘贴 B站 / YouTube 链接'
+								}
 								onChangeText={setSearchQuery}
 								value={searchQuery}
 								icon={isLoading ? 'loading' : 'magnify'}
@@ -417,373 +387,7 @@ function HomePage() {
 				</View>
 
 				{/* 快捷操作与内容区，加上 ScrollView 让它可滚动 */}
-				{!enableMinimalistMode && (
-					<Animated.ScrollView
-						contentContainerStyle={styles.scrollContent}
-						showsVerticalScrollIndicator={false}
-					>
-						<WeeklyHeatMap
-							data={heatmapData || {}}
-							startDate={heatmapRange.startDate}
-							endDate={heatmapRange.endDate}
-							weekStartsOn={PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON}
-							cellSize={18}
-							cellGap={4}
-							cellRadius={4}
-							initialScrollEnd={true}
-							locale='zh-cn'
-							onCellPress={({ date }) => {
-								const dateStr = dayjs(date).format('YYYY-MM-DD')
-								router.push(`/history/${dateStr}`)
-							}}
-							scheme={theme.dark ? 'dark' : 'light'}
-							cellColor={{
-								1: Color(colors.primary).alpha(0.2).rgb().string(),
-								2: Color(colors.primary).alpha(0.4).rgb().string(),
-								3: Color(colors.primary).alpha(0.6).rgb().string(),
-								4: colors.primary,
-							}}
-							cellDefaultColor={colors.surfaceVariant}
-							headerTextColor={colors.onSurfaceVariant}
-							sidebarTextColor={colors.onSurfaceVariant}
-							scrollStyle={{ marginHorizontal: 16, marginBottom: 16 }}
-						/>
-						{/* 快捷入口 */}
-						<View style={styles.quickAccessSection}>
-							<Text
-								variant='titleMedium'
-								style={styles.sectionTitle}
-							>
-								快捷入口
-							</Text>
-							<ScrollView
-								horizontal
-								showsHorizontalScrollIndicator={false}
-								snapToInterval={156}
-								snapToAlignment='start'
-								decelerationRate='fast'
-								contentContainerStyle={styles.quickAccessScrollContent}
-							>
-								{/* 那月今日 */}
-								<Touchable
-									androidRipple={{}}
-									key='on-this-day'
-									style={[
-										styles.quickAccessCard,
-										{ backgroundColor: colors.surfaceVariant },
-									]}
-									onPress={() => {
-										const lastMonth = dayjs()
-											.subtract(1, 'month')
-											.format('YYYY-MM-DD')
-
-										router.push(`/history/${lastMonth}`)
-									}}
-								>
-									<View
-										style={{
-											width: 48,
-											height: 48,
-											borderRadius: 24,
-											justifyContent: 'center',
-											alignItems: 'center',
-										}}
-									>
-										<Icon
-											source='calendar-month'
-											size={32}
-											color={colors.onSurfaceVariant}
-										/>
-									</View>
-									<Text
-										variant='labelMedium'
-										style={styles.quickAccessText}
-									>
-										那月今日
-									</Text>
-								</Touchable>
-
-								{/* 最近常听 */}
-								<Touchable
-									androidRipple={{}}
-									key='recently-played'
-									style={[
-										styles.quickAccessCard,
-										{ backgroundColor: colors.surfaceVariant },
-									]}
-									onPress={() => router.push('/playlist/recently')}
-								>
-									<View
-										style={{
-											width: 48,
-											height: 48,
-											borderRadius: 24,
-											justifyContent: 'center',
-											alignItems: 'center',
-										}}
-									>
-										<Icon
-											source='history'
-											size={32}
-											color={colors.onSurfaceVariant}
-										/>
-									</View>
-									<Text
-										variant='labelMedium'
-										style={styles.quickAccessText}
-									>
-										最近常听
-									</Text>
-								</Touchable>
-
-								{/* 稍后再看 - conditional on Bilibili cookie */}
-								{hasBilibiliCookie() && (
-									<Touchable
-										androidRipple={{}}
-										key='watch-later'
-										style={[
-											styles.quickAccessCard,
-											{ backgroundColor: colors.surfaceVariant },
-										]}
-										onPress={() => router.push('/playlist/remote/toview')}
-									>
-										<View
-											style={{
-												width: 48,
-												height: 48,
-												borderRadius: 24,
-												justifyContent: 'center',
-												alignItems: 'center',
-											}}
-										>
-											<Icon
-												source='clock-outline'
-												size={32}
-												color={colors.onSurfaceVariant}
-											/>
-										</View>
-										<Text
-											variant='labelMedium'
-											style={styles.quickAccessText}
-										>
-											稍后再看
-										</Text>
-									</Touchable>
-								)}
-
-								{hasBilibiliCookie() && (
-									<Touchable
-										androidRipple={{}}
-										key='recommendations'
-										style={[
-											styles.quickAccessCard,
-											{ backgroundColor: colors.surfaceVariant },
-										]}
-										onPress={() => router.push('/recommendations')}
-									>
-										<View style={styles.quickAccessIcon}>
-											<Icon
-												source='auto-awesome'
-												size={32}
-												color={colors.onSurfaceVariant}
-											/>
-										</View>
-										<Text
-											variant='labelMedium'
-											style={styles.quickAccessText}
-										>
-											为你推荐
-										</Text>
-									</Touchable>
-								)}
-
-								{hasBilibiliCookie() && (
-									<Touchable
-										androidRipple={{}}
-										key='weekly-rank'
-										style={[
-											styles.quickAccessCard,
-											{ backgroundColor: colors.surfaceVariant },
-										]}
-										onPress={() => router.push('/weekly-rank')}
-									>
-										<View style={styles.quickAccessIcon}>
-											<Icon
-												source='podium'
-												size={32}
-												color={colors.onSurfaceVariant}
-											/>
-										</View>
-										<Text
-											variant='labelMedium'
-											style={styles.quickAccessText}
-										>
-											周刊虚拟歌手榜
-										</Text>
-									</Touchable>
-								)}
-							</ScrollView>
-						</View>
-
-						{recommendations.length > 0 && (
-							<View style={styles.recommendationSection}>
-								<View style={styles.sectionHeaderRow}>
-									<Text
-										variant='titleMedium'
-										style={styles.sectionHeaderTitle}
-									>
-										为你推荐
-									</Text>
-									<Touchable
-										androidRipple={{}}
-										onPress={() => router.push('/recommendations')}
-									>
-										<Text style={{ color: colors.primary }}>查看更多</Text>
-									</Touchable>
-								</View>
-								<ScrollView
-									horizontal
-									showsHorizontalScrollIndicator={false}
-									contentContainerStyle={styles.recommendationScrollContent}
-								>
-									{recommendations.map((item) => {
-										const track = mapBilibiliVideoDetailsToTrack(item.detail)
-
-										return (
-											<View
-												key={item.detail.bvid}
-												style={styles.recommendationCard}
-											>
-												<Touchable
-													androidRipple={{}}
-													onPress={() => void playTrack(track)}
-												>
-													<Image
-														source={item.detail.pic}
-														style={styles.recommendationCover}
-														contentFit='cover'
-													/>
-													{item.badges.length > 0 && (
-														<View style={styles.badgeRow}>
-															{item.badges.map((badge) => (
-																<View
-																	key={badge}
-																	style={[
-																		styles.badge,
-																		{
-																			backgroundColor: colors.primaryContainer,
-																		},
-																	]}
-																>
-																	<Text variant='labelSmall'>{badge}</Text>
-																</View>
-															))}
-														</View>
-													)}
-													<Text
-														variant='labelLarge'
-														numberOfLines={2}
-														style={styles.recommendationTitle}
-													>
-														{item.detail.title}
-													</Text>
-													<Text
-														variant='bodySmall'
-														numberOfLines={1}
-														style={{ color: colors.onSurfaceVariant }}
-													>
-														{item.detail.owner.name}
-													</Text>
-												</Touchable>
-												<View
-													style={[
-														styles.recommendationMenu,
-														{ backgroundColor: colors.surface },
-													]}
-												>
-													<TrackMenuButton
-														menuItems={trackMenuItems(track)}
-														accessibilityLabel={`${track.title}的歌曲菜单`}
-														testID={`recommendation-menu-${item.detail.bvid}`}
-													/>
-												</View>
-											</View>
-										)
-									})}
-								</ScrollView>
-							</View>
-						)}
-
-						<YouTubeMusicContent
-							mode='recommendations'
-							inline
-							preview={5}
-							title='YouTube Music 为你推荐'
-							onMore={() => router.push('/recommendations')}
-						/>
-
-						{/* 近期歌单 */}
-						{recentPlaylists && recentPlaylists.length > 0 && (
-							<View style={styles.recentPlaylistsSection}>
-								<Text
-									variant='titleMedium'
-									style={styles.sectionTitle}
-								>
-									近期歌单
-								</Text>
-								<Animated.ScrollView
-									horizontal
-									showsHorizontalScrollIndicator={false}
-									snapToInterval={156}
-									snapToAlignment='start'
-									decelerationRate='fast'
-									contentContainerStyle={styles.horizontalScrollContent}
-								>
-									{recentPlaylists.map((item) => (
-										<Touchable
-											androidRipple={{}}
-											key={item.id}
-											style={[
-												styles.playlistCard,
-												{ backgroundColor: colors.surfaceVariant },
-											]}
-											onPress={() => {
-												router.push(`/playlist/local/${item.id}`)
-											}}
-										>
-											<Image
-												source={
-													item.coverUrl
-														? { uri: item.coverUrl }
-														: require('../../../assets/images/bilibili-default-avatar.jpg')
-												}
-												style={styles.playlistCover}
-												contentFit='cover'
-											/>
-											<View style={styles.playlistInfo}>
-												<Text
-													variant='labelMedium'
-													numberOfLines={2}
-													style={styles.playlistTitle}
-												>
-													{item.title}
-												</Text>
-												<Text
-													variant='bodySmall'
-													style={{ color: colors.onSurfaceVariant }}
-												>
-													{item.itemCount} 首
-												</Text>
-											</View>
-										</Touchable>
-									))}
-								</Animated.ScrollView>
-							</View>
-						)}
-						{/* 底部留白给播放条 */}
-						<View style={{ height: 200 }} />
-					</Animated.ScrollView>
-				)}
+				{!enableMinimalistMode && <HomeDiscoverContent />}
 			</View>
 			<SyncFailuresSheet ref={syncFailuresSheetRef} />
 		</View>
@@ -835,109 +439,6 @@ const styles = StyleSheet.create({
 	},
 	scrollContent: {
 		paddingTop: 16,
-	},
-	sectionTitle: {
-		paddingHorizontal: 16,
-		fontWeight: 'bold',
-		marginBottom: 16,
-	},
-	quickAccessSection: {
-		marginBottom: 32,
-	},
-	quickAccessCard: {
-		width: 140,
-		borderRadius: 12,
-		overflow: 'hidden',
-		paddingVertical: 16,
-		paddingHorizontal: 12,
-		alignItems: 'center',
-		justifyContent: 'center',
-		gap: 8,
-	},
-	quickAccessText: {
-		fontWeight: '600',
-	},
-	quickAccessIcon: {
-		width: 48,
-		height: 48,
-		borderRadius: 24,
-		justifyContent: 'center',
-		alignItems: 'center',
-	},
-	quickAccessScrollContent: {
-		paddingHorizontal: 16,
-		gap: 16,
-	},
-	recentPlaylistsSection: {
-		marginBottom: 32,
-	},
-	recommendationSection: {
-		marginBottom: 32,
-	},
-	sectionHeaderRow: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		justifyContent: 'space-between',
-		paddingHorizontal: 16,
-		marginBottom: 16,
-	},
-	sectionHeaderTitle: {
-		fontWeight: 'bold',
-	},
-	recommendationScrollContent: {
-		paddingHorizontal: 16,
-		gap: 16,
-	},
-	recommendationCard: {
-		width: 220,
-	},
-	recommendationMenu: {
-		position: 'absolute',
-		top: 4,
-		right: 4,
-		borderRadius: 24,
-	},
-	recommendationCover: {
-		width: 220,
-		height: 124,
-		borderRadius: 12,
-	},
-	badgeRow: {
-		flexDirection: 'row',
-		gap: 6,
-		marginTop: 8,
-	},
-	badge: {
-		borderRadius: 6,
-		paddingHorizontal: 6,
-		paddingVertical: 2,
-	},
-	recommendationTitle: {
-		marginTop: 8,
-		fontWeight: '600',
-	},
-	horizontalScrollContent: {
-		paddingHorizontal: 16,
-		gap: 16,
-	},
-	playlistCard: {
-		width: 140,
-		borderRadius: 12,
-		overflow: 'hidden',
-		paddingBottom: 12,
-	},
-	playlistCover: {
-		width: '100%',
-		aspectRatio: 1,
-		borderRadius: 12,
-	},
-	playlistInfo: {
-		paddingHorizontal: 12,
-		paddingTop: 10,
-	},
-	playlistTitle: {
-		fontWeight: '600',
-		marginBottom: 4,
 	},
 })
 

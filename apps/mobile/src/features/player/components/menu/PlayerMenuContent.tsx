@@ -1,10 +1,21 @@
 import { DownloadState, Orpheus } from '@bbplayer/orpheus'
 import { useRouter } from 'expo-router'
 import { useCallback, type ReactNode } from 'react'
-import { Platform, View, type StyleProp, type ViewStyle } from 'react-native'
+import {
+	Linking,
+	Platform,
+	View,
+	type StyleProp,
+	type ViewStyle,
+} from 'react-native'
 import SquircleView from 'react-native-fast-squircle'
 import { Icon, List, Text, TouchableRipple, useTheme } from 'react-native-paper'
 
+import { usePlayerRadio } from '@/features/player/hooks/usePlayerRadio'
+import {
+	getPlayerArtistTarget,
+	playerTrackToYouTubeSong,
+} from '@/features/vv/playerTargets'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { useBatchDownloadStatus } from '@/hooks/queries/orpheus'
 import { playbackContextStore$ } from '@/hooks/stores/playbackContextStore'
@@ -159,7 +170,7 @@ export function SharedTrackActions({
 	const currentTrack = useCurrentTrack()
 	const router = useRouter()
 	const openModal = useModalStore((state) => state.open)
-	const uploaderMid = Number(currentTrack?.artist?.remoteId ?? undefined)
+	const { startRadio, isStarting } = usePlayerRadio(currentTrack)
 
 	return (
 		<>
@@ -181,6 +192,65 @@ export function SharedTrackActions({
 							})
 						})
 					}
+				/>
+			)}
+			{currentTrack?.source === 'youtube' && Platform.OS === 'android' && (
+				<>
+					<List.Item
+						testID='player-menu-add-to-youtube-playlist'
+						title='添加到 YouTube Music 歌单'
+						left={(props) => (
+							<List.Icon
+								{...props}
+								icon='playlist-plus'
+							/>
+						)}
+						onPress={() =>
+							handleAction(() => {
+								openModal('AddSongToYouTubePlaylist', {
+									song: playerTrackToYouTubeSong(currentTrack),
+								})
+							})
+						}
+					/>
+					<List.Item
+						testID='player-menu-open-youtube-music'
+						title='在 YouTube Music 中打开'
+						left={(props) => (
+							<List.Icon
+								{...props}
+								icon='open-in-new'
+							/>
+						)}
+						onPress={() =>
+							handleAction(() => {
+								void Linking.openURL(
+									`https://music.youtube.com/watch?v=${encodeURIComponent(currentTrack.youtubeMetadata.videoId)}`,
+								).catch((error) =>
+									toastAndLogError(
+										'打开 YouTube Music 失败',
+										error,
+										'Player.YouTube',
+									),
+								)
+							})
+						}
+					/>
+				</>
+			)}
+			{(currentTrack?.source === 'bilibili' ||
+				currentTrack?.source === 'youtube') && (
+				<List.Item
+					testID='player-menu-start-radio'
+					title='开启相似漫游 Radio'
+					disabled={isStarting}
+					left={(props) => (
+						<List.Icon
+							{...props}
+							icon='radio-tower'
+						/>
+					)}
+					onPress={() => handleAction(() => void startRadio())}
 				/>
 			)}
 			<List.Item
@@ -226,14 +296,11 @@ export function SharedTrackActions({
 				)}
 				onPress={() =>
 					handleAction(() => {
-						if (!uploaderMid) {
-							toast.error('获取视频详细信息失败')
-						} else {
-							router.navigate({
-								pathname: '/playlist/remote/uploader/[mid]',
-								params: { mid: String(uploaderMid) },
-							})
-						}
+						if (!currentTrack) return
+						const target = getPlayerArtistTarget(currentTrack)
+
+						if (target) router.navigate(target)
+						else toast.error('没有找到作者信息')
 					})
 				}
 			/>

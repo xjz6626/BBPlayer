@@ -12,6 +12,10 @@ const AddToFavoriteListsModal = lazy(
 	() => import('./modals/bilibili/AddVideoToBilibiliFavModal'),
 )
 
+const AddSongToYouTubePlaylistModal = lazy(
+	() => import('@/components/modals/youtube/AddSongToYouTubePlaylistModal'),
+)
+
 const EditPlaylistMetadataModal = lazy(
 	() => import('./modals/edit-metadata/editPlaylistMetadataModal'),
 )
@@ -119,6 +123,7 @@ export const modalRegistry: { [K in ModalKey]: ModalComponent<K> } = {
 	AudioQuality: AudioQualityModal,
 	EqPresetName: EqPresetNameModal,
 	AddVideoToBilibiliFavorite: AddToFavoriteListsModal,
+	AddSongToYouTubePlaylist: AddSongToYouTubePlaylistModal,
 	EditPlaylistMetadata: EditPlaylistMetadataModal,
 	EditTrackMetadata: EditTrackMetadataModal,
 	BatchAddTracksToLocalPlaylist: BatchAddTracksToLocalPlaylistModal,

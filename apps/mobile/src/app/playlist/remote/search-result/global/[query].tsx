@@ -1,3 +1,4 @@
+import { LegendList } from '@legendapp/list/react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { decode } from 'he'
 import { useMemo, useState } from 'react'
@@ -9,29 +10,30 @@ import {
 	Text,
 	useTheme,
 } from 'react-native-paper'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
-import ThemedRefreshControl, {
-	ThemedRefreshListHeader,
-} from '@/components/theme/ThemedRefreshControl'
-import { TrackList } from '@/features/playlist/remote/components/RemoteTrackList'
-import { useTrackSelection } from '@/features/playlist/remote/hooks/useTrackSelection'
+import ThemedRefreshControl from '@/components/theme/ThemedRefreshControl'
 import { SearchUserHeader } from '@/features/playlist/remote/search-result/components/SearchUserHeader'
-import { useSearchInteractions } from '@/features/playlist/remote/search-result/hooks/useSearchInteractions'
+import { UnifiedTrackRow } from '@/features/vv/components/UnifiedTrackRow'
+import { unifiedPlaylistPayloads } from '@/features/vv/playlistPayloads'
 import {
-	PlaylistTrackListSkeleton,
-	TrackListItemSkeletonGroup,
-} from '@/features/playlist/skeletons/PlaylistSkeleton'
-import { youtubeCloudKey } from '@/features/youtube/keys'
-import { YouTubeMusicContent } from '@/features/youtube/YouTubeMusicContent'
+	toUnifiedBilibiliTrack,
+	toUnifiedYouTubeTrack,
+	type UnifiedMusicTrack,
+} from '@/features/vv/types'
+import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { youtubeItemKey } from '@/features/youtube/parsers'
+import { useYouTubeMusicSearch } from '@/features/youtube/search'
+import { YouTubeCollectionShelf } from '@/features/youtube/YouTubeCollectionShelf'
 import { useSearchResults } from '@/hooks/queries/bilibili/search'
-import { useScreenTransitionReady } from '@/hooks/router/useScreenTransitionReady'
+import usePreventRemove from '@/hooks/router/usePreventRemove'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { useDoubleTapScrollToTop } from '@/hooks/ui/useDoubleTapScrollToTop'
+import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
 import { MAX_WIDTH } from '@/hooks/ui/useResponsiveLayout'
-import { queryClient } from '@/lib/config/queryClient'
 import type { BilibiliSearchVideo } from '@/types/apis/bilibili'
-import type { BilibiliTrack, Track } from '@/types/core/media'
+import type { BilibiliTrack } from '@/types/core/media'
 import { formatMMSSToSeconds } from '@/utils/time'
 
 const mapApiItemToTrack = (apiItem: BilibiliSearchVideo): BilibiliTrack => {
@@ -39,19 +41,21 @@ const mapApiItemToTrack = (apiItem: BilibiliSearchVideo): BilibiliTrack => {
 		id: apiItem.aid,
 		uniqueKey: `bilibili::${apiItem.bvid}`,
 		source: 'bilibili',
-		title: apiItem.title.replace(/<em[^>]*>|<\/em>/g, ''),
+		title: decode(apiItem.title).replace(/<em[^>]*>|<\/em>/g, ''),
 		artist: {
 			id: apiItem.mid,
 			name: apiItem.author,
 			remoteId: apiItem.mid.toString(),
 			source: 'bilibili',
-			createdAt: new Date(apiItem.senddate),
-			updatedAt: new Date(apiItem.senddate),
+			createdAt: new Date(apiItem.senddate * 1000),
+			updatedAt: new Date(apiItem.senddate * 1000),
 		},
-		coverUrl: `https:${apiItem.pic}`,
+		coverUrl: apiItem.pic.startsWith('//')
+			? `https:${apiItem.pic}`
+			: apiItem.pic,
 		duration: apiItem.duration ? formatMMSSToSeconds(apiItem.duration) : 0,
-		createdAt: new Date(apiItem.senddate),
-		updatedAt: new Date(apiItem.senddate),
+		createdAt: new Date(apiItem.senddate * 1000),
+		updatedAt: new Date(apiItem.senddate * 1000),
 		titleHtml: apiItem.title,
 		bilibiliMetadata: {
 			bvid: apiItem.bvid,
@@ -63,109 +67,199 @@ const mapApiItemToTrack = (apiItem: BilibiliSearchVideo): BilibiliTrack => {
 }
 
 export default function SearchResultsPage() {
-	const isListReady = useScreenTransitionReady()
-	const { colors } = useTheme()
 	const { query } = useLocalSearchParams<{ query: string }>()
+
+	return (
+		<SearchResultsContent
+			key={query}
+			query={query}
+		/>
+	)
+}
+
+function SearchResultsContent({ query }: { query: string }) {
+	useNowPlayingBar()
+	const { colors } = useTheme()
+	const insets = useSafeAreaInsets()
 	const router = useRouter()
 
-	const { selected, selectMode, toggle, enterSelectMode } = useTrackSelection()
-
-	const selection = useMemo(
-		() => ({
-			active: selectMode,
-			selected,
-			toggle,
-			enter: enterSelectMode,
-		}),
-		[selectMode, selected, toggle, enterSelectMode],
+	const [source, setSource] = useState(
+		Platform.OS === 'android' ? 'all' : 'bilibili',
 	)
 
-	const [source, setSource] = useState('all')
 	const [refreshing, setRefreshing] = useState(false)
+	const [selected, setSelected] = useState(new Set<string>())
+	const [selectMode, setSelectMode] = useState(false)
 	const openModal = useModalStore((state) => state.open)
-
 	const { listRef, handleDoubleTap } = useDoubleTapScrollToTop()
+	const bili = useSearchResults(query)
+	const youtube = useYouTubeMusicSearch(query)
+	const actions = useUnifiedTrackActions()
+	const showBili = source !== 'youtube'
+	const showYouTube = Platform.OS === 'android' && source !== 'bilibili'
 
-	const {
-		data: searchData,
-		isPending: isPendingSearchData,
-		isError: isErrorSearchData,
-		hasNextPage,
-		isFetchingNextPage,
-		refetch,
-		fetchNextPage,
-	} = useSearchResults(query)
-
-	const { trackMenuItems, playTrack } = useSearchInteractions()
-
-	const uniqueSearchData = useMemo(() => {
-		if (!searchData?.pages) {
-			return []
-		}
-
-		const allTracks = searchData.pages.flatMap((page) => page.result)
-
-		const uniqueMap = new Map(
-			allTracks.map((track) => [
-				track.bvid,
-				{
-					...track,
-					title: decode(track.title),
-				},
+	const biliTracks = useMemo(() => {
+		const unique = new Map(
+			(bili.data?.pages.flatMap((page) => page.result) ?? []).map((item) => [
+				item.bvid,
+				item,
 			]),
 		)
 
-		const uniqueTracks = [...uniqueMap.values()]
+		return Array.from(unique.values(), (item) =>
+			toUnifiedBilibiliTrack(mapApiItemToTrack(item)),
+		)
+	}, [bili.data])
 
-		return uniqueTracks.map(mapApiItemToTrack)
-	}, [searchData])
+	const youtubeItems = useMemo(
+		() =>
+			Array.from(
+				new Map(
+					(youtube.data?.pages.flatMap((page) => page.items) ?? []).map(
+						(item) => [youtubeItemKey(item), item],
+					),
+				).values(),
+			),
+		[youtube.data],
+	)
 
-	if (!isListReady) {
-		return <PlaylistTrackListSkeleton animate={isListReady} />
+	const youtubeTracks = useMemo(
+		() =>
+			youtubeItems.flatMap((item) =>
+				item.kind === 'song' ? [toUnifiedYouTubeTrack(item)] : [],
+			),
+		[youtubeItems],
+	)
+
+	const collections = youtubeItems.flatMap((item) =>
+		item.kind !== 'song' ? [item] : [],
+	)
+
+	const allTracks = useMemo(() => {
+		const mixed: UnifiedMusicTrack[] = []
+
+		for (
+			let index = 0;
+			index < Math.max(biliTracks.length, youtubeTracks.length);
+			index++
+		) {
+			if (biliTracks[index]) mixed.push(biliTracks[index])
+
+			if (youtubeTracks[index]) mixed.push(youtubeTracks[index])
+		}
+
+		return mixed
+	}, [biliTracks, youtubeTracks])
+
+	const tracks =
+		source === 'bilibili'
+			? biliTracks
+			: source === 'youtube'
+				? youtubeTracks
+				: allTracks
+
+	const isPending =
+		(showBili && bili.isPending) || (showYouTube && youtube.isPending)
+
+	const hasNextPage =
+		(showBili && bili.hasNextPage) || (showYouTube && youtube.hasNextPage)
+
+	const isFetchingNextPage =
+		(showBili && bili.isFetchingNextPage) ||
+		(showYouTube && youtube.isFetchingNextPage)
+
+	const toggle = (key: string) =>
+		setSelected((previous) => {
+			const next = new Set(previous)
+
+			if (next.has(key)) next.delete(key)
+			else next.add(key)
+
+			return next
+		})
+
+	const cancelSelection = () => {
+		setSelectMode(false)
+		setSelected(new Set())
+	}
+
+	usePreventRemove(selectMode, cancelSelection)
+
+	const loadMore = (retry = false) => {
+		if (
+			showBili &&
+			bili.hasNextPage &&
+			!bili.isFetching &&
+			(retry || !bili.isFetchNextPageError)
+		)
+			void bili.fetchNextPage()
+
+		if (
+			showYouTube &&
+			youtube.hasNextPage &&
+			!youtube.isFetching &&
+			(retry || !youtube.isFetchNextPageError)
+		)
+			void youtube.fetchNextPage()
+	}
+
+	const refresh = async () => {
+		setRefreshing(true)
+
+		try {
+			await Promise.all([
+				showBili ? bili.refetch() : undefined,
+				showYouTube ? youtube.refetch() : undefined,
+			])
+		} finally {
+			setRefreshing(false)
+		}
 	}
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
 			<Appbar.Header elevated>
+				<Appbar.BackAction
+					onPress={selectMode ? cancelSelection : () => router.back()}
+				/>
 				<Appbar.Content
 					title={
-						selectMode
-							? `已选择\u2009${selected.size}\u2009首`
-							: `搜索结果\u2009-\u2009${query}`
+						selectMode ? `已选择 ${selected.size} 首` : `搜索结果 - ${query}`
 					}
 					onPress={handleDoubleTap}
 				/>
-				{selectMode ? (
+				{selectMode && (
 					<>
+						<Appbar.Action
+							icon='select-all'
+							accessibilityLabel='全选当前结果'
+							onPress={() =>
+								setSelected(
+									(previous) =>
+										new Set([
+											...previous,
+											...tracks.map((item) => item.uniqueKey),
+										]),
+								)
+							}
+						/>
 						<Appbar.Action
 							testID='remote-playlist-batch-add'
 							icon='playlist-plus'
-							onPress={() => {
-								const payloads = []
-
-								for (const id of selected) {
-									const track = uniqueSearchData.find((t) => t.id === id)
-
-									if (track) {
-										payloads.push({
-											track: track as Track,
-											artist: track.artist!,
-										})
-									}
-								}
-
+							accessibilityLabel='批量加入本地歌单'
+							disabled={selected.size === 0}
+							onPress={() =>
 								openModal('BatchAddTracksToLocalPlaylist', {
-									payloads,
+									payloads: unifiedPlaylistPayloads(
+										allTracks.filter((item) => selected.has(item.uniqueKey)),
+									),
 								})
-							}}
+							}
 						/>
 					</>
-				) : (
-					<Appbar.BackAction onPress={() => router.back()} />
 				)}
 			</Appbar.Header>
-
-			{Platform.OS === 'android' && !selectMode ? (
+			{Platform.OS === 'android' && (
 				<SegmentedButtons
 					style={styles.sourceTabs}
 					value={source}
@@ -184,139 +278,102 @@ export default function SearchResultsPage() {
 						},
 					]}
 				/>
-			) : null}
-			<View style={styles.listContainer}>
-				{source === 'youtube' ? (
-					<YouTubeMusicContent
-						key={query}
-						mode='search'
-						query={query}
-					/>
-				) : (
-					<TrackList
-						listRef={listRef}
-						tracks={uniqueSearchData ?? []}
-						playTrack={playTrack}
-						trackMenuItems={trackMenuItems}
-						selection={selection}
-						onEndReached={hasNextPage ? () => fetchNextPage() : undefined}
-						hasNextPage={hasNextPage}
-						isFetchingNextPage={isFetchingNextPage}
-						ListHeaderComponent={
-							<ThemedRefreshListHeader refreshing={refreshing}>
-								<SearchUserHeader query={query} />
-								{source === 'all' && !selectMode ? (
-									<YouTubeMusicContent
-										key={query}
-										mode='search'
-										query={query}
-										inline
-										preview={3}
-										title='YouTube Music'
-										onMore={() => setSource('youtube')}
-									/>
-								) : null}
-								<Text
-									variant='titleMedium'
-									style={styles.videoSectionTitle}
-								>
-									Bilibili
-								</Text>
-							</ThemedRefreshListHeader>
-						}
-						refreshControl={
-							<ThemedRefreshControl
-								refreshing={refreshing}
-								onRefresh={async () => {
-									setRefreshing(true)
-
-									try {
-										await Promise.all([
-											refetch(),
-											queryClient.invalidateQueries({
-												queryKey: [...youtubeCloudKey],
-												predicate: (entry) => entry.queryKey.includes(query),
-											}),
-										])
-									} finally {
-										setRefreshing(false)
-									}
-								}}
-								colors={[colors.primary]}
-								progressViewOffset={50}
-							/>
-						}
-						ListEmptyComponent={
-							isPendingSearchData ? (
-								<View>
-									<View style={styles.videoLoadingRow}>
-										<Text
-											variant='titleMedium'
-											style={[
-												styles.videoSectionTitle,
-												{ color: colors.onSurface },
-											]}
-										>
-											相关视频
-										</Text>
-										<ActivityIndicator
-											size='small'
-											style={{ marginLeft: 8 }}
-										/>
-									</View>
-									<TrackListItemSkeletonGroup
-										count={10}
-										animate
-									/>
-								</View>
-							) : isErrorSearchData ? (
-								<View>
-									<Text style={styles.emptyListText}>Bilibili 搜索失败</Text>
-									<Button onPress={() => void refetch()}>
-										重试 Bilibili 搜索
-									</Button>
-								</View>
-							) : (
-								<Text
-									style={[
-										styles.emptyListText,
-										{ color: colors.onSurfaceVariant },
-									]}
-								>
-									没有找到与&thinsp;&ldquo;{query}&rdquo;&thinsp;相关的内容
-								</Text>
-							)
-						}
+			)}
+			<LegendList
+				ref={listRef}
+				data={tracks}
+				keyExtractor={(item) => item.uniqueKey}
+				extraData={{ selected, selectMode, actions }}
+				style={styles.list}
+				contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
+				estimatedItemSize={100}
+				recycleItems
+				maintainVisibleContentPosition={false}
+				renderItem={({ item }) => (
+					<UnifiedTrackRow
+						item={item}
+						onPress={(track) => {
+							void actions.playNow(track).catch(() => undefined)
+						}}
+						menuItems={actions.buildMenuItems(item)}
+						selectMode={selectMode}
+						isSelected={selected.has(item.uniqueKey)}
+						onToggleSelected={toggle}
+						onLongPress={(track) => {
+							setSelectMode(true)
+							toggle(track.uniqueKey)
+						}}
 					/>
 				)}
-			</View>
+				ListHeaderComponent={
+					<View>
+						{showBili && <SearchUserHeader query={query} />}
+						{showYouTube && (
+							<YouTubeCollectionShelf
+								title='YT Music · 歌手 / 专辑 / 歌单'
+								items={collections}
+							/>
+						)}
+						{showBili && bili.isError && (
+							<Button
+								onPress={() =>
+									void (bili.isFetchNextPageError
+										? bili.fetchNextPage()
+										: bili.refetch())
+								}
+							>
+								Bilibili 加载失败，点击重试
+							</Button>
+						)}
+						{showYouTube && youtube.isError && (
+							<Button
+								onPress={() =>
+									void (youtube.isFetchNextPageError
+										? youtube.fetchNextPage()
+										: youtube.refetch())
+								}
+							>
+								YT Music 加载失败，点击重试
+							</Button>
+						)}
+						{isPending && tracks.length > 0 && <ActivityIndicator />}
+					</View>
+				}
+				ListEmptyComponent={
+					isPending ? (
+						<ActivityIndicator style={styles.message} />
+					) : (
+						<Text style={styles.message}>没有找到相关曲目</Text>
+					)
+				}
+				refreshControl={
+					<ThemedRefreshControl
+						refreshing={refreshing}
+						onRefresh={() => void refresh()}
+					/>
+				}
+				onEndReached={() => loadMore()}
+				onEndReachedThreshold={0.4}
+				ListFooterComponent={
+					isFetchingNextPage ? (
+						<ActivityIndicator />
+					) : hasNextPage ? (
+						<Button onPress={() => loadMore(true)}>加载更多</Button>
+					) : null
+				}
+			/>
 		</View>
 	)
 }
 
 const styles = StyleSheet.create({
+	container: { flex: 1 },
 	sourceTabs: { marginHorizontal: 16, marginBottom: 8 },
-	container: {
-		flex: 1,
-	},
-	listContainer: {
+	list: {
 		flex: 1,
 		width: '100%',
 		maxWidth: MAX_WIDTH.content,
 		alignSelf: 'center',
 	},
-	emptyListText: {
-		paddingVertical: 32,
-		textAlign: 'center',
-	},
-	videoLoadingRow: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		paddingHorizontal: 16,
-		marginTop: 18,
-		marginBottom: 4,
-	},
-	videoSectionTitle: {
-		fontWeight: 'bold',
-	},
+	message: { padding: 32, textAlign: 'center' },
 })

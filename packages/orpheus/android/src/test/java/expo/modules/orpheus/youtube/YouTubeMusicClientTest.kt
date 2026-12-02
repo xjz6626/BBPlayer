@@ -29,6 +29,55 @@ class YouTubeMusicClientTest {
     }
 
     @Test
+    fun publicQueriesAreExplicitlyAllowlisted() {
+        listOf("search", "next").forEach { endpoint ->
+            assertTrue(YouTubeMusicClient.isPublicRequest(endpoint, buildJsonObject {}, false))
+            assertFalse(YouTubeMusicClient.isPublicRequest(endpoint, buildJsonObject {}, true))
+        }
+        listOf("FEmusic_home", "FEmusic_explore", "FEmusic_new_releases", "UC123", "MPREb_123", "VLPL123").forEach { id ->
+            val payload = buildJsonObject { put("browseId", id) }
+            assertTrue(id, YouTubeMusicClient.isPublicRequest("browse", payload, false))
+            assertFalse(YouTubeMusicClient.isPublicRequest("browse", payload, true))
+        }
+        assertTrue(YouTubeMusicClient.isPublicRequest("browse", buildJsonObject { put("continuation", "next-page") }, false))
+        assertFalse(YouTubeMusicClient.isPublicRequest("browse", buildJsonObject {}, false))
+        assertFalse(YouTubeMusicClient.isPublicRequest("browse", buildJsonObject { put("continuation", "") }, false))
+        assertFalse(YouTubeMusicClient.isPublicRequest("browse", buildJsonObject { put("browseId", JsonNull); put("continuation", "token") }, false))
+    }
+
+    @Test
+    fun privateBrowseIdsCannotBeMadePublicWithContinuation() {
+        listOf("VLLM", "FEmusic_liked_playlists", "FEmusic_liked_videos", "FEmusic_library_corpus_artists", "FEmusic_library_playlists", "FEsubscriptions", "unexpected").forEach { id ->
+            listOf(false, true).forEach { withContinuation ->
+                val payload = buildJsonObject {
+                    put("browseId", id)
+                    if (withContinuation) put("continuation", "token")
+                }
+                assertFalse(id, YouTubeMusicClient.isPublicRequest("browse", payload, false))
+                assertThrows(IOException::class.java) { YouTubeMusicClient.request(null, "browse", payload) }
+            }
+        }
+        listOf("account/account_menu", "like/like", "like/removelike", "subscription/subscribe", "subscription/unsubscribe", "browse/edit_playlist").forEach { endpoint ->
+            val payload = buildJsonObject { put("continuation", "token") }
+            assertFalse(YouTubeMusicClient.isPublicRequest(endpoint, payload, false))
+            assertThrows(IOException::class.java) { YouTubeMusicClient.request(null, endpoint, payload) }
+        }
+    }
+
+    @Test
+    fun subscriptionsArePrivateAndRestrictedToMainSiteBrowse() {
+        listOf(buildJsonObject { put("browseId", "FEsubscriptions") }, buildJsonObject { put("continuation", "token") }).forEach { payload ->
+            assertFalse(YouTubeMusicClient.isPublicRequest("browse", payload, true))
+            assertThrows(IOException::class.java) { YouTubeMusicClient.request(null, "browse", payload, true) }
+        }
+        listOf("next", "search", "like/like", "browse").forEach { endpoint ->
+            assertThrows(IllegalArgumentException::class.java) {
+                YouTubeMusicClient.request(null, endpoint, buildJsonObject { put("browseId", "FEmusic_home"); put("continuation", "token") }, true)
+            }
+        }
+    }
+
+    @Test
     fun rejectsOtherOriginsAndInvalidSessionFiles() {
         assertThrows(IllegalArgumentException::class.java) {
             YouTubeMusicClient.request(null, "https://example.com/", buildJsonObject {})

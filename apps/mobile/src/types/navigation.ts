@@ -1,6 +1,7 @@
 import type { Track as OrpheusTrack } from '@bbplayer/orpheus'
 
 import type { AlertModalProps } from '@/components/modals/AlertModal'
+import type { YouTubeSongItem } from '@/features/youtube/types'
 import type { GarbSkinSearchResult } from '@/lib/api/bilibili/garb'
 import type { MatchResult } from '@/lib/services/externalPlaylistService'
 import type { Playlist, Track } from '@/types/core/media'
@@ -16,6 +17,7 @@ export interface ModalPropsMap {
 		onMatch: (result: MatchResult) => void
 	}
 	AddVideoToBilibiliFavorite: { bvid: string }
+	AddSongToYouTubePlaylist: { song: YouTubeSongItem }
 	EditPlaylistMetadata: { playlist: Playlist }
 	EditTrackMetadata: { track: Track }
 	CookieLogin: undefined

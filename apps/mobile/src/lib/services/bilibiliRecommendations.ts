@@ -1,3 +1,9 @@
+import {
+	classifyBilibiliVideo,
+	isBilibiliFeedCandidate,
+	isBilibiliMusicVideo,
+} from '@/features/vv/recommendationLogic'
+import useAppStore from '@/hooks/stores/useAppStore'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import type {
 	BilibiliRecommendationItem,
@@ -5,30 +11,7 @@ import type {
 } from '@/types/apis/bilibili'
 import { returnOrThrowAsync } from '@/utils/neverthrow-utils'
 
-const SONG_ZONE_IDS = new Set([28, 29, 30, 31, 59, 130, 193, 194, 265, 267])
-
-// 新分区编号来自 https://www.bilibili.com/c/music/，与旧 tid 分开判断。
-const SONG_ZONE_V2_IDS = new Set([
-	2016, 2017, 2018, 2020, 2021, 2022, 2023, 2024, 2027,
-])
-
-const SONG_ZONE_NAMES = new Set([
-	'原创音乐',
-	'翻唱',
-	'VOCALOID·UTAU',
-	'VOCALOID',
-	'电音',
-	'演奏',
-	'MV',
-	'音乐现场',
-	'音乐综合',
-	'AI音乐',
-	'电台',
-	'电台·歌单',
-])
-
-export const MUSIC_RECOMMENDATION_FILTER_VERSION = 2
-
+export const MUSIC_RECOMMENDATION_FILTER_VERSION = 3
 const DETAIL_CONCURRENCY = 6
 
 export interface BilibiliMusicRecommendation {
@@ -36,46 +19,44 @@ export interface BilibiliMusicRecommendation {
 	badges: string[]
 }
 
-const getVideoZone = (video: BilibiliVideoDetails) => {
-	if (video.tid_v2 !== undefined || video.tname_v2?.trim()) {
-		return { id: video.tid_v2, name: video.tname_v2?.trim(), isV2: true }
+async function getPersonalRecommendations(
+	freshIndex: number,
+	pageSize: number,
+	signal?: AbortSignal,
+): Promise<BilibiliMusicRecommendation[]> {
+	const feed = await returnOrThrowAsync(
+		bilibiliApi.getRecommendationFeed({ freshIndex, pageSize, signal }),
+	)
+
+	const candidates = feed.item.filter(isBilibiliFeedCandidate)
+	const sourceByBvid = new Map<string, BilibiliRecommendationItem>()
+
+	for (const item of candidates) sourceByBvid.set(item.bvid, item)
+	const unique = Array.from(sourceByBvid.keys())
+	const details: BilibiliVideoDetails[] = []
+
+	for (let index = 0; index < unique.length; index += DETAIL_CONCURRENCY) {
+		signal?.throwIfAborted()
+
+		const results = await Promise.allSettled(
+			unique
+				.slice(index, index + DETAIL_CONCURRENCY)
+				.map((bvid) =>
+					returnOrThrowAsync(bilibiliApi.getVideoDetails({ bvid, signal })),
+				),
+		)
+
+		for (const result of results)
+			if (result.status === 'fulfilled') details.push(result.value)
 	}
 
-	return { id: video.tid, name: video.tname?.trim(), isV2: false }
+	return details.map((detail) => ({
+		detail,
+		badges: sourceByBvid.get(detail.bvid)?.is_followed === 1 ? ['关注UP'] : [],
+	}))
 }
 
-const isSongVideo = (video: BilibiliVideoDetails) => {
-	const { id, name, isV2 } = getVideoZone(video)
-	const allowedIds = isV2 ? SONG_ZONE_V2_IDS : SONG_ZONE_IDS
-
-	if (id !== undefined && !allowedIds.has(id)) return false
-
-	if (name) return SONG_ZONE_NAMES.has(name)
-
-	return id !== undefined && allowedIds.has(id)
-}
-
-const getBadges = (
-	source: BilibiliRecommendationItem | undefined,
-	detail: BilibiliVideoDetails,
-) => {
-	const badges: string[] = []
-	const { id, name, isV2 } = getVideoZone(detail)
-
-	if (source?.is_followed === 1) badges.push('关注UP')
-
-	if (
-		id === (isV2 ? 2022 : 30) ||
-		name === 'VOCALOID' ||
-		name === 'VOCALOID·UTAU'
-	) {
-		badges.push('V·U')
-	}
-
-	return badges
-}
-
-export const getBilibiliMusicRecommendations = async ({
+export async function getBilibiliMusicRecommendations({
 	freshIndex,
 	pageSize = 20,
 	signal,
@@ -83,38 +64,83 @@ export const getBilibiliMusicRecommendations = async ({
 	freshIndex: number
 	pageSize?: number
 	signal?: AbortSignal
-}): Promise<BilibiliMusicRecommendation[]> => {
-	const feed = await returnOrThrowAsync(
-		bilibiliApi.getRecommendationFeed({ freshIndex, pageSize, signal }),
-	)
+}): Promise<BilibiliMusicRecommendation[]> {
+	const loggedIn = useAppStore.getState().hasBilibiliCookie()
+	const requests: Promise<BilibiliMusicRecommendation[]>[] = []
 
-	const candidates = feed.item.filter(
-		(item): item is BilibiliRecommendationItem & { bvid: string } =>
-			item.goto === 'av' && !!item.bvid,
-	)
-
-	const sourceByBvid = new Map(candidates.map((item) => [item.bvid, item]))
-	const details: BilibiliVideoDetails[] = []
-
-	for (let index = 0; index < candidates.length; index += DETAIL_CONCURRENCY) {
-		const batch = candidates.slice(index, index + DETAIL_CONCURRENCY)
-
-		const results = await Promise.allSettled(
-			batch.map((item) =>
-				returnOrThrowAsync(
-					bilibiliApi.getVideoDetails({ bvid: item.bvid, signal }),
-				),
-			),
+	const region = () =>
+		returnOrThrowAsync(
+			bilibiliApi.getRegionDynamicVideos({
+				rid: 30,
+				ps: pageSize,
+				pn: freshIndex,
+				signal,
+			}),
+		).then((details) =>
+			details.map((detail) => ({ detail, badges: ['V·U', '新曲'] })),
 		)
 
-		for (const result of results) {
-			if (result.status === 'fulfilled') details.push(result.value)
+	if (freshIndex === 1) {
+		requests.push(
+			returnOrThrowAsync(
+				bilibiliApi.getPopularVideos({ partition: '30', signal }),
+			).then((details) =>
+				details.map((detail) => ({ detail, badges: ['V·U', '热门'] })),
+			),
+			region(),
+		)
+	}
+
+	if (loggedIn)
+		requests.push(getPersonalRecommendations(freshIndex, pageSize, signal))
+	else if (freshIndex > 1) requests.push(region())
+	const results = await Promise.allSettled(requests)
+	signal?.throwIfAborted()
+	const unique = new Map<string, BilibiliMusicRecommendation>()
+
+	const add = (items: BilibiliMusicRecommendation[]) => {
+		for (const item of items) {
+			if (!isBilibiliMusicVideo(item.detail)) continue
+			const classification = classifyBilibiliVideo(item.detail)
+			const existing = unique.get(item.detail.bvid)
+			unique.set(item.detail.bvid, {
+				detail: item.detail,
+				badges: Array.from(
+					new Set([
+						...(existing?.badges ?? []),
+						...item.badges,
+						...classification.badges,
+						...(classification.score >= 75 &&
+						(item.detail.tid === 30 || item.detail.tid_v2 === 2022)
+							? ['V·U']
+							: []),
+					]),
+				),
+			})
 		}
 	}
 
-	return details.flatMap((detail) =>
-		isSongVideo(detail)
-			? [{ detail, badges: getBadges(sourceByBvid.get(detail.bvid), detail) }]
-			: [],
+	for (const result of results)
+		if (result.status === 'fulfilled') add(result.value)
+
+	if (freshIndex > 1 && loggedIn && unique.size < 6) {
+		const refill = await Promise.allSettled([region()])
+		signal?.throwIfAborted()
+		results.push(...refill)
+
+		if (refill[0].status === 'fulfilled') add(refill[0].value)
+	}
+
+	if (
+		results.length > 0 &&
+		results.every((result) => result.status === 'rejected') &&
+		unique.size === 0
+	)
+		throw new Error('Bilibili 推荐暂时不可用，请重试')
+
+	return Array.from(unique.values()).sort(
+		(a, b) =>
+			classifyBilibiliVideo(b.detail).score -
+			classifyBilibiliVideo(a.detail).score,
 	)
 }

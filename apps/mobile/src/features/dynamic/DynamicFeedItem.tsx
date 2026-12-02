@@ -1,6 +1,6 @@
 import { Image } from 'expo-image'
 import { useRouter } from 'expo-router'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { StyleSheet, View } from 'react-native'
 import {
 	Avatar,
@@ -32,6 +32,7 @@ interface DynamicFeedItemProps {
 	playTrack: (track: BilibiliTrack, playNext?: boolean) => void
 	skin: AppSkin | null
 	trackMenuItems: (track: BilibiliTrack) => TrackMenuItem[]
+	headerBadges?: ReactNode
 }
 
 const formatCount = (value: number) => {
@@ -47,6 +48,7 @@ export default memo(function DynamicFeedItem({
 	playTrack,
 	skin,
 	trackMenuItems,
+	headerBadges,
 }: DynamicFeedItemProps) {
 	const router = useRouter()
 	const { colors } = useTheme()
@@ -157,6 +159,7 @@ export default memo(function DynamicFeedItem({
 						</MenuView>
 					) : null}
 				</View>
+				{headerBadges}
 
 				{textContent ? (
 					<Text

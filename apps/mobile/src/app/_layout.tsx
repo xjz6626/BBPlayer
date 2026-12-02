@@ -369,6 +369,10 @@ function RootLayout() {
 								options={{ headerShown: false }}
 							/>
 							<Stack.Screen
+								name='discover/[tag]'
+								options={{ headerShown: false }}
+							/>
+							<Stack.Screen
 								name='recommendations'
 								options={{ headerShown: false }}
 							/>

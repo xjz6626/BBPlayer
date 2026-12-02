@@ -1,10 +1,10 @@
-import { bv2av } from '@/lib/api/bilibili/utils'
 import type {
 	BilibiliDynamicArchive,
 	BilibiliDynamicAuthor,
 	BilibiliDynamicItem,
 } from '@/types/apis/bilibili'
 import type { BilibiliTrack } from '@/types/core/media'
+import { bv2av } from '@/utils/bilibiliId'
 import { parseDurationString } from '@/utils/time'
 
 export interface BilibiliDynamicArchiveSource {
