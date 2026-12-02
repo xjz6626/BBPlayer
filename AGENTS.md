@@ -26,22 +26,27 @@ pnpm type-check             # TypeScript type checking
 
 我们推荐使用 `codedb` mcp 搜索，而非使用 grep 手动搜索
 
-### 推送并触发 Nightly 构建
+### 本机打包构建并发布 Release
 
-当用户说“推送并构建”“推动并构建”“推送 GitHub 并触发 nightly”或含义相同的话时，视为用户明确授权完成以下整套流程，不要停在只推送代码或让用户手动点击 Actions：
+当用户说“推送并构建”“推动并构建”“本机打包并上传 release”“打包发布”或含义相同的话时，视为用户明确授权完成以下整套**本机打包构建并上传 GitHub Release** 流程（不再触发 GitHub Actions 的 `nightly.yml` 工作流）：
 
-1. 按本文件要求完成当前任务适用的检查。只暂存并提交属于当前任务的文件；保留用户已有的无关改动。若当前任务已经提交，则不要创建空提交。
-2. 确认当前分支是 `dev`，运行 `git fetch origin dev` 并检查远端是否有新提交。不得 force push；若无法安全 fast-forward，停止并报告分歧。
+1. 按本文件要求完成当前任务适用的检查（TypeScript / lint / 单元测试；涉及原生代码时构建并测试对应原生包）。只暂存并提交属于当前任务的文件；保留用户已有的无关改动。若当前任务已经提交，则不要创建空提交。
+2. 确认当前分支是 `dev`，运行 `git fetch origin dev` 并检查远端是否有新提交。不得对分支 force push；若无法安全 fast-forward，停止并报告分歧。
 3. 使用合适的 Conventional Commit 信息提交，然后用标准 `git` 推送到 `origin/dev`。不要使用或推荐 GitHub CLI。
-4. 推送成功后，以刚推送的完整 commit SHA 为目标，先检查是否已经存在同一 SHA 的 `Nightly Build` 且状态为 `queued` 或 `in_progress`；存在时复用该运行，不重复派发。
-5. 若不存在，调用 GitHub 官方 REST API：
-   - `POST https://api.github.com/repos/xjz6626/BBPlayer/actions/workflows/nightly.yml/dispatches`
-   - 请求体为 `{"ref":"dev"}`
-   - 使用现有 HTTPS git credential（通过 `git credential fill` 获取）进行 Bearer 认证。凭据只允许保存在进程内存中；不得输出、记录、写入仓库或出现在最终回复里。可通过 stdin 向 `curl --config -` 传入认证 header，避免令牌出现在命令行参数中。
-   - 接口返回 HTTP 204 表示派发成功。
-6. 通过可用的 GitHub 连接器或官方 REST GET 接口查询 Actions runs，必须确认新运行同时满足：工作流是 `Nightly Build`、事件是 `workflow_dispatch`、`head_sha` 等于刚推送的 SHA。最终回复提供 commit 链接、run 链接和当前状态。
+4. 在本机执行 Android Release APK 构建与发布归档（所有临时产物放在 `.tmp/`，不得纳入 git）：
+   - 环境变量：`APP_VARIANT=production`、`BBPLAYER_DISABLE_OTA=1`、`ABI_FILTERS=arm64-v8a`、`SENTRY_DISABLE_AUTO_UPLOAD=true`、`COMMIT_SHA=$(git rev-parse HEAD)`、`VERSION_CODE=$(node scripts/version-code.mjs)`。
+   - 在 `apps/mobile` 执行 `expo prebuild --clean --platform android` 生成与当前依赖版本匹配的原生工程。
+   - 在 `apps/mobile/android` 执行 `./gradlew :app:assembleRelease --no-daemon`（若本次改动涉及 `packages/orpheus` 等原生模块，同时执行对应模块 `:bbplayer-orpheus:build`）。
+   - 将构建出的 release APK 复制为 `bbplayer-nightly-arm64-v8a.apk`，通过 `node scripts/write-nightly-manifest.mjs` 生成 `nightly-update.json`，并通过 `git archive --format=tar.gz --prefix=BBPlayer/ --output=... "$COMMIT_SHA"` 生成对应源码归档 `bbplayer-nightly-source.tar.gz`（满足第三方 GPL 许可要求）。
+5. 更新远端 `nightly` tag 指向刚推送的完整 commit SHA（`git tag -f nightly "$COMMIT_SHA" && git push -f origin nightly`），并调用 GitHub 官方 REST API 发布到 `xjz6626/BBPlayer` 的 `nightly` Release：
+   - 使用现有 HTTPS git credential（通过 `git credential fill` 获取）进行 Bearer 认证。凭据只允许保存在进程内存中；不得输出、记录、写入仓库或出现在最终回复里。通过 stdin 向 `curl --config -` 传入认证 header，避免令牌出现在命令行参数中。
+   - 查询 `GET https://api.github.com/repos/xjz6626/BBPlayer/releases/tags/nightly`；不存在时通过 `POST https://api.github.com/repos/xjz6626/BBPlayer/releases` 创建（`tag_name: "nightly"`, `prerelease: true`, `draft: false`）。
+   - 删除该 Release 上旧的 `.apk`、同名 `nightly-update.json` 与 `bbplayer-nightly-source.tar.gz` 附件。
+   - 通过 `https://uploads.github.com/repos/xjz6626/BBPlayer/releases/{release_id}/assets?name=...` 上传 `bbplayer-nightly-arm64-v8a.apk`、`nightly-update.json`、`bbplayer-nightly-source.tar.gz`。
+   - 调用 `PATCH https://api.github.com/repos/xjz6626/BBPlayer/releases/{release_id}` 更新 Release 标题、说明（包含 commit、构建时间、架构与变更摘要）并保持 `draft: false`、`prerelease: true`。
+6. 查询 Release 确认三个附件均已上传完成。最终回复提供 commit 链接、Release 链接、APK 下载链接与包体大小。
 
-触发失败时，应报告实际 API 或权限错误。不要因为缺少 workflow-dispatch 专用工具就断言无法自动触发；本仓库的既有流程就是使用上述官方 API。除非用户明确要求等待，否则确认运行进入 `queued` 或 `in_progress` 后即可交付，不必等待 APK 构建完成。
+构建或上传失败时，应报告实际构建或 API/权限错误并停止。
 
 ## 仓库结构
 
