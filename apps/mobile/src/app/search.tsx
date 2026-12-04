@@ -19,7 +19,7 @@ import {
 	View,
 } from 'react-native'
 import { useMMKVObject } from 'react-native-mmkv'
-import { Chip, Searchbar, Text, useTheme } from 'react-native-paper'
+import { Searchbar, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -30,6 +30,7 @@ import SearchHistory, {
 } from '@/features/search/SearchHistory'
 import SearchSuggestions from '@/features/search/SearchSuggestions'
 import { VV_DISCOVER_TAGS } from '@/features/vv/catalog'
+import { VVFilterChip } from '@/features/vv/components/VVFilterChip'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import useSkinForegroundColor from '@/hooks/theme/useSkinForegroundColor'
 import { useNowPlayingBar } from '@/hooks/ui/useNowPlayingBar'
@@ -291,7 +292,7 @@ export default function SearchPage() {
 			>
 				<Searchbar
 					ref={searchBarRef}
-					placeholder='搜索中V / 日V / 动漫歌曲，或粘贴 B站 / YouTube 链接'
+					placeholder='搜索中V / 日V / 动漫，或粘贴链接'
 					value={searchQuery}
 					onChangeText={setSearchQuery}
 					onSubmitEditing={() => void handleEnter(searchQuery)}
@@ -319,36 +320,41 @@ export default function SearchPage() {
 					<ActivityIndicator style={styles.resolving} />
 				) : (
 					<>
-						<SearchHistory
-							searchHistory={searchHistory}
-							onHistoryPress={handleSuggestionPress}
-							onClearHistory={handleClearHistory}
-							onRemoveHistoryItem={handleRemoveHistoryItem}
-							onDismiss={dismissPanel}
-							panelVisible={suggestionsVisible}
-						/>
-						<View style={styles.quickSearch}>
-							<Text variant='titleSmall'>歌姬与术力口速搜</Text>
-							<ScrollView
-								horizontal
-								showsHorizontalScrollIndicator={false}
-								contentContainerStyle={styles.chips}
-							>
-								{VV_DISCOVER_TAGS.map((tag) => (
-									<Chip
-										key={tag.id}
-										onPress={() =>
-											router.push({
-												pathname: '/discover/[tag]',
-												params: { tag: tag.id },
-											})
-										}
-									>
-										{tag.name}
-									</Chip>
-								))}
-							</ScrollView>
-						</View>
+						<ScrollView
+							keyboardShouldPersistTaps='handled'
+							pointerEvents={suggestionsVisible ? 'none' : 'auto'}
+						>
+							<SearchHistory
+								searchHistory={searchHistory}
+								onHistoryPress={handleSuggestionPress}
+								onClearHistory={handleClearHistory}
+								onRemoveHistoryItem={handleRemoveHistoryItem}
+								onDismiss={dismissPanel}
+								panelVisible={suggestionsVisible}
+							/>
+							<View style={styles.quickSearch}>
+								<Text variant='titleSmall'>歌姬与术力口速搜</Text>
+								<ScrollView
+									horizontal
+									showsHorizontalScrollIndicator={false}
+									contentContainerStyle={styles.chips}
+								>
+									{VV_DISCOVER_TAGS.map((tag) => (
+										<VVFilterChip
+											key={tag.id}
+											onPress={() =>
+												router.push({
+													pathname: '/discover/[tag]',
+													params: { tag: tag.id },
+												})
+											}
+										>
+											{tag.name}
+										</VVFilterChip>
+									))}
+								</ScrollView>
+							</View>
+						</ScrollView>
 						<View
 							pointerEvents='box-none'
 							style={styles.suggestions}

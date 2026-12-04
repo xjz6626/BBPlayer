@@ -452,3 +452,133 @@ test('cold-start recall triggers for collection-only or duplicate-heavy homes un
 		),
 	)
 })
+
+const { getWeeklyTracks, getWeeklyMainEntries } = load(
+	fileURLToPath(new URL('../recommendationLogic.ts', import.meta.url)),
+)
+
+function weeklyEntry(rank, id, type = 'rank') {
+	return {
+		type,
+		rank,
+		bvid: id,
+		detail: {
+			aid: rank,
+			bvid: id,
+			cid: rank,
+			title: id,
+			duration: 180,
+			pubdate: 1,
+			pic: '',
+			owner: { mid: 1, name: 'P主', face: '' },
+		},
+	}
+}
+
+const section = (title, ranks) => ({
+	title,
+	entries: ranks.map((rank) => weeklyEntry(rank, `${title}-${rank}`)),
+})
+
+test('weekly selection returns only the current main chart in real rank order', () => {
+	const weekly = {
+		sections: [
+			section('OP', [1]),
+			section('Super Hit', [1]),
+			section('一年前', [1]),
+			section('主榜', [3, 1, 2]),
+			section('十年前', [1]),
+			section('ED', [1]),
+		],
+	}
+
+	assert.deepEqual(
+		Array.from(getWeeklyTracks(weekly), (item) => item.title),
+		['主榜-1', '主榜-2', '主榜-3'],
+	)
+	assert.deepEqual(
+		Array.from(getWeeklyMainEntries(weekly), (entry) => entry.rank),
+		[1, 2, 3],
+	)
+})
+
+test('weekly selection prefers exact title, then named chart, then one eligible largest section', () => {
+	const fallback = section('歌曲目录', [1, 2, 3, 4])
+	assert.equal(
+		getWeeklyTracks({ sections: [fallback, section(' 本期主榜 ', [1, 2])] })[0]
+			.title,
+		' 本期主榜 -1',
+	)
+	assert.equal(
+		getWeeklyTracks({
+			sections: [section('本期正榜', [1, 2]), section(' 主榜 ', [1, 2])],
+		})[0].title,
+		' 主榜 -1',
+	)
+
+	const excluded = [
+		'历史主榜',
+		'回顾',
+		'一年前',
+		'往期',
+		'过去',
+		'翻调',
+		'副榜',
+		'新曲',
+		'pick',
+		'Super Hit',
+		'OP',
+		'ED',
+	]
+
+	const weekly = {
+		sections: [
+			...excluded.map((title) => section(title, [1, 2, 3, 4, 5])),
+			section('未知分区', [1]),
+			section('目录', [1, 2]),
+			fallback,
+		],
+	}
+
+	assert.deepEqual(
+		Array.from(getWeeklyTracks(weekly), (item) => item.title),
+		[1, 2, 3, 4].map((rank) => `歌曲目录-${rank}`),
+	)
+	assert.equal(
+		getWeeklyTracks({
+			sections: [section('一年前', [1, 2]), section('未知', [1, 3])],
+		}).length,
+		0,
+	)
+	assert.equal(getWeeklyTracks().length, 0)
+})
+
+test('weekly ranks reject invalid/missing details and deduplicate ranks and videos without mutating input', () => {
+	const entries = [
+		weeklyEntry(3, 'third'),
+		weeklyEntry(1, 'first'),
+		weeklyEntry(2, 'second'),
+		weeklyEntry(2, 'duplicate-rank'),
+		weeklyEntry(4, 'first'),
+		weeklyEntry(0, 'zero'),
+		weeklyEntry(NaN, 'nan'),
+		weeklyEntry(6, 'op', 'op'),
+		{ rank: 7, type: 'rank' },
+	]
+
+	const before = [...entries]
+
+	const selected = getWeeklyMainEntries({
+		sections: [{ title: '主榜', entries }],
+	})
+
+	assert.deepEqual(
+		Array.from(selected, ({ rank, track: item }) => [rank, item.title]),
+		[
+			[1, 'first'],
+			[2, 'second'],
+			[3, 'third'],
+		],
+	)
+	assert.deepEqual(entries, before)
+})

@@ -1,7 +1,9 @@
 import { RepeatMode } from '@bbplayer/orpheus'
 import { useRouter } from 'expo-router'
+import { Platform } from 'react-native'
 import { Divider, List, useTheme } from 'react-native-paper'
 
+import { getPlayerCommentsTarget } from '@/features/vv/playerTargets'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
 	usePlaybackOptions,
@@ -25,13 +27,19 @@ import {
 export function PodcastFunctionalMenu({ onAction }: PlayerMenuContentProps) {
 	const currentTrack = useCurrentTrack()
 	const router = useRouter()
+
+	const commentsTarget = getPlayerCommentsTarget(
+		currentTrack,
+		Platform.OS === 'android',
+	)
+
 	const { isTwoPane } = useResponsiveLayout()
 
 	return (
 		<>
 			<HighFreqRow style={{ paddingBottom: 12 }}>
 				<PlayerDownloadButton onAction={onAction} />
-				{currentTrack?.source === 'bilibili' && (
+				{commentsTarget && (
 					<HighFreqButton
 						testID='player-menu-comments'
 						label='评论区'
@@ -45,10 +53,7 @@ export function PodcastFunctionalMenu({ onAction }: PlayerMenuContentProps) {
 									return
 								}
 
-								router.navigate({
-									pathname: '/comments/[bvid]',
-									params: { bvid: currentTrack.bilibiliMetadata.bvid },
-								})
+								router.navigate(commentsTarget)
 							})
 						}
 					/>

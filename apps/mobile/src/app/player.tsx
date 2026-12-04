@@ -52,8 +52,9 @@ import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStor
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
 import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import { ProjectScope } from '@/types/core/scope'
-import { resolveBilibiliImageUrl, resolveTrackCover } from '@/utils/imageUrl'
+import { resolveCoverImageUrl } from '@/utils/imageUrl'
 import log, { reportErrorToSentry } from '@/utils/log'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 const AnimatedPagerView = createAnimatedComponent(PagerView)
 
@@ -128,11 +129,15 @@ export default function PlayerPage() {
 	const currentTrack = useCurrentTrack()
 	const trackKey = currentTrack?.uniqueKey
 
+	useEffect(() => {
+		usePlayerCommentsPaneStore.getState().close()
+	}, [trackKey])
+
 	const chaptersSheetMounted = usePlayerChaptersSheetStore(
 		(state) => state.isMounted,
 	)
 
-	const currentTrackCover = resolveBilibiliImageUrl(
+	const currentTrackCover = resolveCoverImageUrl(
 		currentTrack
 			? resolveTrackCover(currentTrack.uniqueKey, currentTrack.coverUrl)
 			: null,
@@ -384,7 +389,8 @@ export default function PlayerPage() {
 		const comments = usePlayerCommentsPaneStore.getState()
 
 		if (isTwoPane && comments.isOpen) {
-			if (comments.replyId !== null) comments.closeReply()
+			if (comments.replyId !== null || comments.youtubeReply !== null)
+				comments.closeReply()
 			else comments.close()
 
 			return
@@ -533,7 +539,15 @@ export default function PlayerPage() {
 											]}
 										>
 											<PlayerCommentsCovered>{reader}</PlayerCommentsCovered>
-											<PlayerCommentsPane bvid={bvid} />
+											<PlayerCommentsPane
+												bvid={bvid}
+												youtubeVideoId={
+													currentTrack?.source === 'youtube' &&
+													Platform.OS === 'android'
+														? currentTrack.youtubeMetadata.videoId
+														: undefined
+												}
+											/>
 										</View>
 									</View>
 								) : (

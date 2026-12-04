@@ -34,10 +34,29 @@ type BbplayerApiClient = typeof bbplayerApiInstance
 
 const logger = log.extend('Facade')
 
-const queueTrackToBilibiliPayload = (
+export const queueTrackToPayload = (
 	track: OrpheusTrack,
 ): CreateTrackPayload | null => {
 	const [source, keyBvid, keyCid] = track.id.split('::')
+
+	const duration = Number.isFinite(track.duration)
+		? Math.max(0, Math.round(track.duration ?? 0))
+		: 0
+
+	if (
+		source === 'youtube' &&
+		/^[A-Za-z0-9_-]{11}$/.test(keyBvid) &&
+		keyCid === undefined
+	) {
+		return {
+			title: track.title?.trim() || keyBvid,
+			source: 'youtube',
+			artistId: null,
+			coverUrl: track.artwork ?? null,
+			duration,
+			youtubeMetadata: { videoId: keyBvid },
+		}
+	}
 
 	if (source !== 'bilibili') return null
 
@@ -66,10 +85,6 @@ const queueTrackToBilibiliPayload = (
 			: undefined
 
 	if (isMultiPage && cid === undefined) return null
-
-	const duration = Number.isFinite(track.duration)
-		? Math.max(0, Math.round(track.duration ?? 0))
-		: 0
 
 	return {
 		title: track.title?.trim() || bvid,
@@ -714,7 +729,7 @@ export class PlaylistFacade {
 						continue
 					}
 
-					const payload = queueTrackToBilibiliPayload(queueTrack)
+					const payload = queueTrackToPayload(queueTrack)
 
 					if (!payload) {
 						logger.warning('playlist.queue_save.track_missing', {

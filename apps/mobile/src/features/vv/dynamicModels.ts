@@ -2,7 +2,7 @@ import type { UnifiedMusicTrack } from '@/features/vv/types'
 import type { YouTubeCollectionItem } from '@/features/youtube/types'
 import type { BilibiliDynamicItem } from '@/types/apis/bilibili-dynamic'
 
-export type DynamicSourceTab = 'all' | 'bilibili' | 'youtube'
+export type DynamicSourceTab = 'bilibili' | 'youtube'
 
 export interface UnifiedFollowedCreator {
 	key: string

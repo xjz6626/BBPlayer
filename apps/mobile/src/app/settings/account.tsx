@@ -1,6 +1,6 @@
 import { SegmentedControl } from '@expo/ui/community/segmented-control'
 import { Image } from 'expo-image'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import { Appbar, Avatar, Text, TextInput, useTheme } from 'react-native-paper'
@@ -26,7 +26,7 @@ type Mode = 'login' | 'register'
 
 export default function AccountSettingsPage() {
 	const router = useRouter()
-	const { returnTo } = useLocalSearchParams<{ returnTo?: string }>()
+	const { returnTo } = useLocalSearchParams<{ returnTo?: Href & string }>()
 	const colors = useTheme().colors
 	const insets = useSafeAreaInsets()
 	const haveTrack = useCurrentTrack()

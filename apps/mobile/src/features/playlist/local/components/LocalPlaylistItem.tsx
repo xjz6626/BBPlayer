@@ -13,6 +13,8 @@ import TextTicker from 'react-native-text-ticker'
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
 import UniversalCheckbox from '@/components/common/UniversalCheckbox'
 import { VariantPlainText } from '@/components/common/VariantPlainText'
+import { SingerTagBadges } from '@/features/vv/components/SingerTagBadges'
+import { SourceBadge } from '@/features/vv/components/SourceBadge'
 import useIsCurrentTrack from '@/hooks/player/useIsCurrentTrack'
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
 import {
@@ -20,8 +22,8 @@ import {
 	LIST_ITEM_BORDER_RADIUS,
 } from '@/theme/dimensions'
 import type { Playlist, Track } from '@/types/core/media'
-import { resolveTrackCover } from '@/utils/imageUrl'
 import { formatDurationToHHMMSS } from '@/utils/time'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 export interface TrackMenuItem {
 	title: string
@@ -216,6 +218,12 @@ export const TrackListItem = memo(function TrackListItem({
 							{data.title}
 						</VariantPlainText>
 						<View style={styles.detailsContainer}>
+							{(data.source === 'bilibili' || data.source === 'youtube') && (
+								<SourceBadge
+									source={data.source}
+									style={{ paddingVertical: 0, marginRight: 4 }}
+								/>
+							)}
 							{/* Display Artist if available */}
 							{data.artist && (
 								<>
@@ -240,6 +248,15 @@ export const TrackListItem = memo(function TrackListItem({
 							{/* 显示下载状态 */}
 							{renderDownloadStatus()}
 						</View>
+						{!selectMode && data.source === 'youtube' && (
+							<SingerTagBadges
+								eager='visible'
+								videoId={data.youtubeMetadata.videoId}
+								title={data.title}
+								artistName={data.artist?.name}
+								singleLine
+							/>
+						)}
 						{/* 显示主视频标题（如果是分 p） — selectMode 下隐藏以固定高度 */}
 						{!selectMode &&
 							data.source === 'bilibili' &&

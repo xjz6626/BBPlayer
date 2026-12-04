@@ -14,6 +14,11 @@ export type YouTubeSongItem = YouTubeMusicSong & {
 	mediaKind?: YouTubeMediaKind
 	likeStatus?: string
 	section?: string
+	album?: string
+	subtitle?: string
+	keywords?: string[]
+	sourceTitle?: string
+	description?: string
 }
 
 export interface YouTubeCollectionItem {
@@ -25,6 +30,9 @@ export interface YouTubeCollectionItem {
 	section?: string
 	params?: string
 	owned?: boolean
+	editable?: boolean
+	containsSelectedVideos?: 'ALL' | 'SOME' | 'NONE'
+	privacyStatus?: 'PRIVATE' | 'UNLISTED' | 'PUBLIC'
 }
 
 export interface SubscribedArtistList {

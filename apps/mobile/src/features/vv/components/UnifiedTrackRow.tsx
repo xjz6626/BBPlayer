@@ -5,6 +5,7 @@ import { Checkbox, Text, TouchableRipple, useTheme } from 'react-native-paper'
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
 import type { TrackMenuItem } from '@/features/playlist/remote/components/PlaylistItem'
 import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
+import { SingerTagBadges } from '@/features/vv/components/SingerTagBadges'
 import { SourceBadge } from '@/features/vv/components/SourceBadge'
 import type { UnifiedMusicTrack } from '@/features/vv/types'
 import { useIsCurrentTrack } from '@/hooks/player/useIsCurrentTrack'
@@ -92,6 +93,15 @@ export const UnifiedTrackRow = memo(function UnifiedTrackRow({
 						</Text>
 						<View style={styles.badges}>
 							<SourceBadge source={item.source} />
+							{item.source === 'youtube' && (
+								<SingerTagBadges
+									eager='visible'
+									videoId={item.youtubeSong?.videoId}
+									song={item.youtubeSong}
+									title={item.title}
+									artistName={item.artistName}
+								/>
+							)}
 							{item.badges.length > 0 && (
 								<Text
 									variant='labelSmall'

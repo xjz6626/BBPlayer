@@ -47,9 +47,9 @@ import {
 	type PlaybackStatus,
 	type StatusAlert,
 } from '@/lib/player/playbackStatus'
-import { resolveTrackCover } from '@/utils/imageUrl'
 import { formatDurationToHHMMSS } from '@/utils/time'
 import toast from '@/utils/toast'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 const REFRESH_INTERVAL_MS = 1000
 

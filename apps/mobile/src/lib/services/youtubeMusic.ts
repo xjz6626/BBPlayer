@@ -2,6 +2,7 @@ import type { YouTubeMusicSong } from '@bbplayer/orpheus'
 
 import { artistService } from '@/lib/services/artistService'
 import { trackService } from '@/lib/services/trackService'
+import { resolveYouTubeImageUrl } from '@/utils/imageUrl'
 
 /** Persist metadata before queueing so current-track lookup, history and playlists work. */
 export async function saveYouTubeSong(song: YouTubeMusicSong) {
@@ -17,7 +18,7 @@ export async function saveYouTubeSong(song: YouTubeMusicSong) {
 		source: 'youtube',
 		title: song.title,
 		artistId: artist.value.id,
-		coverUrl: song.coverUrl,
+		coverUrl: resolveYouTubeImageUrl(song.coverUrl) ?? null,
 		duration: song.duration,
 		youtubeMetadata: { videoId: song.videoId },
 	})

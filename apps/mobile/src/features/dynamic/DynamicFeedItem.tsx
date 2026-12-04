@@ -150,6 +150,7 @@ export default memo(function DynamicFeedItem({
 							</View>
 						</View>
 					</TouchableRipple>
+					{headerBadges}
 					{track ? (
 						<MenuView {...menuActions}>
 							<IconButton
@@ -159,7 +160,6 @@ export default memo(function DynamicFeedItem({
 						</MenuView>
 					) : null}
 				</View>
-				{headerBadges}
 
 				{textContent ? (
 					<Text
@@ -239,6 +239,7 @@ export default memo(function DynamicFeedItem({
 				</View>
 				<Button
 					compact
+					mode='outlined'
 					icon='comment-outline'
 					disabled={!archive || stat?.comment.forbidden}
 					onPress={() => {
@@ -250,6 +251,7 @@ export default memo(function DynamicFeedItem({
 				<View style={styles.actionSpacer} />
 				<Button
 					compact
+					mode='contained'
 					icon='play'
 					disabled={!track}
 					onPress={() => {

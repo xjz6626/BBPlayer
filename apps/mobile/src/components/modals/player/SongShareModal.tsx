@@ -14,9 +14,10 @@ import { SongShareCard } from '@/features/player/components/sharing/SongShareCar
 import { useCurrentTrack } from '@/hooks/player/useCurrentTrack'
 import { useGetMultiPageList } from '@/hooks/queries/bilibili/video'
 import { useModalStore } from '@/hooks/stores/useModalStore'
-import { resolveTrackCover } from '@/utils/imageUrl'
 import log, { reportErrorToSentry } from '@/utils/log'
 import toast from '@/utils/toast'
+import { resolveTrackCover } from '@/utils/trackCover'
+import { getTrackShareUrl } from '@/utils/trackShare'
 
 const sanitizeFileName = (name: string) => name.replace(/[/\\?%*:|"<>]/g, '-')
 
@@ -252,7 +253,7 @@ const SongShareModal = () => {
 		)
 	}
 
-	if (currentTrack.source !== 'bilibili') {
+	if (currentTrack.source === 'local') {
 		return (
 			<>
 				<Dialog.Title>分享歌曲</Dialog.Title>
@@ -261,7 +262,7 @@ const SongShareModal = () => {
 						variant='bodyMedium'
 						style={styles.errorText}
 					>
-						当前仅支持分享 Bilibili 来源的歌曲
+						当前仅支持分享 Bilibili 或 YouTube Music 来源的歌曲
 					</Text>
 				</Dialog.Content>
 				<Dialog.Actions>
@@ -271,16 +272,10 @@ const SongShareModal = () => {
 		)
 	}
 
-	// 计算 shareUrl
-	let shareUrl = `https://bbplayer.roitium.com/share/track?id=${encodeURIComponent(currentTrack.uniqueKey)}&title=${encodeURIComponent(currentTrack.title)}&cover=${encodeURIComponent(currentTrack.coverUrl ?? '')}`
-
-	if (cid && pageList) {
-		const page = pageList.find((p) => p.cid === cid)
-
-		if (page) {
-			shareUrl += `&p=${page.page}`
-		}
-	}
+	const shareUrl = getTrackShareUrl(
+		currentTrack,
+		cid ? pageList?.find((page) => page.cid === cid)?.page : undefined,
+	)
 
 	return (
 		<>

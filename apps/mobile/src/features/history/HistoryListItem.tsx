@@ -4,13 +4,14 @@ import { Touchable } from 'react-native-gesture-handler'
 import { Text, useTheme } from 'react-native-paper'
 
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
+import { SourceBadge } from '@/features/vv/components/SourceBadge'
 import useIsCurrentTrack from '@/hooks/player/useIsCurrentTrack'
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
 import { LIST_ITEM_COVER_SIZE } from '@/theme/dimensions'
 import type { Track } from '@/types/core/media'
-import { resolveTrackCover } from '@/utils/imageUrl'
 import { addToQueue } from '@/utils/player'
 import { formatDurationToHHMMSS } from '@/utils/time'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 interface HistoryListItemProps {
 	item: {
@@ -92,6 +93,13 @@ export const HistoryListItem = memo(function HistoryListItem({
 							marginTop: 2,
 						}}
 					>
+						{(item.track.source === 'bilibili' ||
+							item.track.source === 'youtube') && (
+							<SourceBadge
+								source={item.track.source}
+								style={{ paddingVertical: 0, marginRight: 4 }}
+							/>
+						)}
 						{item.track.artist && (
 							<>
 								<Text

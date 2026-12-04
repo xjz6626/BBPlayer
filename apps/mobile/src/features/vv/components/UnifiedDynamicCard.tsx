@@ -15,6 +15,7 @@ import {
 
 import DynamicFeedItem from '@/features/dynamic/DynamicFeedItem'
 import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
+import { SingerTagBadges } from '@/features/vv/components/SingerTagBadges'
 import { SourceBadge } from '@/features/vv/components/SourceBadge'
 import type { UnifiedDynamicEntry } from '@/features/vv/dynamicFeed'
 import { toUnifiedYouTubeTrack } from '@/features/vv/types'
@@ -27,6 +28,7 @@ import {
 import { useTracedMutation } from '@/hooks/utils/useTracedQuery'
 import type { AppSkin } from '@/lib/theme/types'
 import { toastAndLogError } from '@/utils/error-handling'
+import { resolveCoverImageUrl } from '@/utils/imageUrl'
 import { formatDurationToHHMMSS } from '@/utils/time'
 
 type DynamicActions = ReturnType<typeof useUnifiedTrackActions>
@@ -41,6 +43,16 @@ function DynamicBadges({ entry }: { entry: UnifiedDynamicEntry }) {
 	return (
 		<View style={styles.badges}>
 			<SourceBadge source={entry.source} />
+			{entry.source === 'youtube' && entry.track && (
+				<SingerTagBadges
+					eager='visible'
+					videoId={entry.track.youtubeSong?.videoId}
+					song={entry.track.youtubeSong}
+					title={entry.track.title}
+					artistName={entry.authorName}
+					maxTags={2}
+				/>
+			)}
 			{entry.badges.map((badge) => (
 				<Chip
 					key={badge}
@@ -66,7 +78,7 @@ function YouTubeDynamicCard({
 	const track = entry.track
 	const collection = entry.collection
 	const title = track?.title ?? collection?.title ?? ''
-	const coverUrl = track?.coverUrl ?? collection?.coverUrl
+	const coverUrl = resolveCoverImageUrl(track?.coverUrl ?? collection?.coverUrl)
 	const liked = track ? actions.isRemoteFavorite(track) : collectionLiked
 
 	const openCollection = () => {
@@ -137,7 +149,19 @@ function YouTubeDynamicCard({
 	})
 
 	const menuItems = track
-		? actions.buildMenuItems(track)
+		? [
+				...actions.buildMenuItems(track),
+				{
+					title: '查看评论',
+					onPress: () => {
+						if (track.youtubeSong)
+							router.push({
+								pathname: '/comments/youtube/[videoId]',
+								params: { videoId: track.youtubeSong.videoId },
+							})
+					},
+				},
+			]
 		: [
 				{ title: '立即播放', onPress: () => mutation.mutate('play') },
 				{
@@ -195,68 +219,81 @@ function YouTubeDynamicCard({
 						accessibilityLabel={`${title}的更多操作`}
 					/>
 				</View>
-				<DynamicBadges entry={entry} />
-				<TouchableRipple
-					onPress={() =>
-						collection ? openCollection() : mutation.mutate('play')
-					}
-					style={[
-						styles.coverButton,
-						entry.mediaKind === 'mv' ? styles.video : styles.square,
-					]}
-					accessibilityRole='button'
-					accessibilityLabel={`${collection ? '查看' : '播放'} ${title}`}
+				<View
+					style={entry.mediaKind === 'mv' ? styles.videoMedia : styles.media}
 				>
-					<View style={[styles.cover, { backgroundColor: colors.surface }]}>
-						{coverUrl ? (
-							<Image
-								source={coverUrl}
-								style={styles.cover}
-								contentFit='cover'
-							/>
-						) : (
-							<View style={styles.placeholder}>
-								<Text variant='headlineLarge'>♫</Text>
-							</View>
-						)}
-						{track && track.duration > 0 ? (
-							<View style={styles.duration}>
-								<Text
-									variant='labelSmall'
-									style={styles.durationText}
-								>
-									{formatDurationToHHMMSS(track.duration)}
-								</Text>
-							</View>
+					<TouchableRipple
+						onPress={() =>
+							collection ? openCollection() : mutation.mutate('play')
+						}
+						style={[
+							styles.coverButton,
+							entry.mediaKind === 'mv' ? styles.video : styles.square,
+						]}
+						accessibilityRole='button'
+						accessibilityLabel={`${collection ? '查看' : '播放'} ${title}`}
+					>
+						<View style={[styles.cover, { backgroundColor: colors.surface }]}>
+							{coverUrl ? (
+								<Image
+									source={coverUrl}
+									style={styles.cover}
+									contentFit='cover'
+								/>
+							) : (
+								<View style={styles.placeholder}>
+									<Text variant='headlineLarge'>♫</Text>
+								</View>
+							)}
+							{track && track.duration > 0 ? (
+								<View style={styles.duration}>
+									<Text
+										variant='labelSmall'
+										style={styles.durationText}
+									>
+										{formatDurationToHHMMSS(track.duration)}
+									</Text>
+								</View>
+							) : null}
+						</View>
+					</TouchableRipple>
+					<View
+						style={
+							entry.mediaKind === 'mv' ? styles.videoText : styles.mediaText
+						}
+					>
+						<Text
+							variant='titleMedium'
+							numberOfLines={2}
+						>
+							{title}
+						</Text>
+						{entry.textContent ? (
+							<Text
+								variant='bodySmall'
+								numberOfLines={2}
+								style={{ color: colors.onSurfaceVariant }}
+							>
+								{entry.textContent}
+							</Text>
 						) : null}
+						{entry.viewCountText ? (
+							<Text
+								variant='labelSmall'
+								numberOfLines={1}
+								style={{ color: colors.onSurfaceVariant }}
+							>
+								{entry.viewCountText}
+							</Text>
+						) : null}
+						<DynamicBadges entry={entry} />
 					</View>
-				</TouchableRipple>
-				<Text
-					variant='titleMedium'
-					style={styles.title}
-				>
-					{title}
-				</Text>
-				{entry.textContent ? (
-					<Text
-						variant='bodySmall'
-						style={{ color: colors.onSurfaceVariant }}
-					>
-						{entry.textContent}
-					</Text>
-				) : null}
-				{entry.viewCountText ? (
-					<Text
-						variant='labelSmall'
-						style={{ color: colors.onSurfaceVariant }}
-					>
-						{entry.viewCountText}
-					</Text>
-				) : null}
+				</View>
 			</Card.Content>
 			<View style={styles.actions}>
 				<Button
 					compact
+					mode='text'
 					icon={liked ? 'heart' : 'heart-outline'}
 					textColor={liked ? colors.error : colors.primary}
 					disabled={mutation.isPending || actions.isPending}
@@ -267,6 +304,7 @@ function YouTubeDynamicCard({
 				</Button>
 				<Button
 					compact
+					mode='text'
 					icon={collection ? 'album' : 'account-music-outline'}
 					onPress={collection ? openCollection : openArtist}
 				>
@@ -278,6 +316,7 @@ function YouTubeDynamicCard({
 				</Button>
 				<Button
 					compact
+					mode='text'
 					icon='radio-tower'
 					disabled={mutation.isPending || actions.isPending}
 					onPress={() => mutation.mutate('radio')}
@@ -286,6 +325,7 @@ function YouTubeDynamicCard({
 				</Button>
 				<Button
 					compact
+					mode='contained'
 					icon='play'
 					disabled={mutation.isPending || actions.isPending}
 					onPress={() => mutation.mutate('play')}
@@ -349,18 +389,20 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		flexWrap: 'wrap',
 		gap: 6,
-		marginTop: 8,
 	},
 	chip: { minHeight: 24 },
 	badgeText: { fontSize: 11, marginVertical: 0 },
 	coverButton: {
 		borderRadius: 12,
 		overflow: 'hidden',
-		alignSelf: 'center',
-		width: '100%',
+		flexShrink: 0,
 	},
-	video: { aspectRatio: 16 / 9 },
-	square: { aspectRatio: 1, maxWidth: 320 },
+	media: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+	videoMedia: { gap: 8 },
+	mediaText: { flex: 1, gap: 4 },
+	videoText: { gap: 4 },
+	video: { width: '100%', aspectRatio: 16 / 9, maxHeight: 196 },
+	square: { width: 108, height: 108 },
 	cover: { width: '100%', height: '100%' },
 	placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 	duration: {
@@ -373,7 +415,6 @@ const styles = StyleSheet.create({
 		backgroundColor: 'rgba(0, 0, 0, 0.72)',
 	},
 	durationText: { color: 'white' },
-	title: { marginTop: 4 },
 	actions: {
 		flexDirection: 'row',
 		flexWrap: 'wrap',

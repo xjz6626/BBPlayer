@@ -4,8 +4,10 @@ import { fetch as fetchNetInfo } from '@react-native-community/netinfo'
 import type { Span } from '@sentry/react-native'
 import * as FileSystem from 'expo-file-system'
 import { errAsync, okAsync, Result, ResultAsync } from 'neverthrow'
+import { Platform } from 'react-native'
 
 import { cleanVocaloidLyricKeyword } from '@/features/vv/lyricKeyword'
+import { getYouTubeMusicLyrics } from '@/features/youtube/api'
 import { useAppStore } from '@/hooks/stores/useAppStore'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import {
@@ -256,6 +258,26 @@ class LyricService {
 	): ResultAsync<LyricProviderResponseData, CustomError> {
 		return this.getBestMatchedLyrics(track, preciseKeyword, source).orElse(
 			(primaryError) => {
+				if (track.source === 'youtube' && Platform.OS === 'android') {
+					return ResultAsync.fromPromise(
+						getYouTubeMusicLyrics(track.youtubeMetadata.videoId),
+						(cause) =>
+							new LyricNotFoundError('YouTube Music 歌词获取失败', { cause }),
+					)
+						.andThen((lrc) => {
+							if (!lrc)
+								return errAsync(
+									new LyricNotFoundError('YouTube Music 没有可用歌词'),
+								)
+							logger.info('lyrics.youtube_native.fallback', {
+								'track.id': track.uniqueKey,
+							})
+
+							return okAsync({ lrc } satisfies LyricProviderResponseData)
+						})
+						.orElse(() => errAsync(primaryError))
+				}
+
 				if (track.source !== 'bilibili') return errAsync(primaryError)
 
 				return this.getBilibiliSubtitleLyrics(track).orElse((fallbackError) => {

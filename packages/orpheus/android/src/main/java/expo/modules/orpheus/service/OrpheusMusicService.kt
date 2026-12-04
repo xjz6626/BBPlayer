@@ -22,6 +22,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
@@ -76,6 +77,7 @@ import expo.modules.orpheus.util.SleepTimeController
 import expo.modules.orpheus.util.TrackAudioEffectStorage
 import expo.modules.orpheus.util.TrackResumeStorage
 import expo.modules.orpheus.util.toMediaItem
+import expo.modules.orpheus.youtube.YouTubeRepository
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.CopyOnWriteArrayList
@@ -397,6 +399,13 @@ class OrpheusMusicService : MediaLibraryService() {
         }.experimentalSetMediaCodecAsyncCryptoFlagEnabled(false)
 
         player = ExoPlayer.Builder(this, renderersFactory)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(60_000, 120_000, 2_000, 4_000)
+                    .setBackBuffer(30_000, true)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
             // 按渲染器实际需要安排 doSomeWork，而不是固定每 10ms 唤醒一次
             .experimentalSetDynamicSchedulingEnabled(true)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -615,10 +624,11 @@ class OrpheusMusicService : MediaLibraryService() {
         return canRecoverFromStreamMismatch(uri)
     }
 
-    /** 只处理在线播放的 B 站音轨：播放下载文件时不会重新取流 */
+    /** 只处理在线播放音轨：播放下载文件时不会重新取流 */
+    @OptIn(UnstableApi::class)
     private fun canRecoverFromStreamMismatch(uriString: String): Boolean {
         val uri = uriString.toUri()
-        if (uri.scheme != "orpheus" || uri.host != "bilibili") return false
+        if (!DownloadUtil.isBilibiliUri(uri) && !DownloadUtil.isYouTubeUri(uri)) return false
         if (DownloadUtil.pinnedPlaybackSourceIsDownloadOf(uriString) == true) return false
         val last = streamMismatchRecoveredAt[uriString] ?: return true
         return SystemClock.elapsedRealtime() - last > STREAM_MISMATCH_RECOVERY_COOLDOWN_MS
@@ -1024,6 +1034,16 @@ class OrpheusMusicService : MediaLibraryService() {
                 // 锁定的档位只对还活着的数据源（正在播的和预加载的下一首）有意义，
                 // 其余的下次播放会按那时的默认音质重新锁定
                 DownloadUtil.clearPinnedPlaybackQualities(keep = activePlaybackUris())
+                player?.let { currentPlayer ->
+                    val nextIndex = currentPlayer.nextMediaItemIndex
+                    if (nextIndex != C.INDEX_UNSET) {
+                        currentPlayer.getMediaItemAt(nextIndex).localConfiguration?.uri?.let { uri ->
+                            if (DownloadUtil.isYouTubeUri(uri)) {
+                                uri.getQueryParameter("videoId")?.let(YouTubeRepository::prefetchAudio)
+                            }
+                        }
+                    }
+                }
                 val mediaId = mediaItem?.mediaId
                 val reasonStr = when (reason) {
                     Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "AUTO"

@@ -56,6 +56,11 @@ const { VV_DISCOVER_TAGS, getVVDiscoverTag, getVVDiscoverTags } = load(
 test('Chinese vocalists, engines and V·U region hints are recognized', () => {
 	for (const name of [
 		'洛天依',
+		'Luo Tianyi',
+		'Yuezheng Ling',
+		'Yanhe',
+		'Xingchen',
+		'Stardust',
 		'星尘',
 		'乐正绫',
 		'诗岸',
@@ -91,6 +96,16 @@ test('Chinese vocalists, engines and V·U region hints are recognized', () => {
 test('Japanese vocalists, producers, engines and metadata tags are recognized', () => {
 	for (const name of [
 		'初音ミク',
+		'Megurine Luka',
+		'Megurine',
+		'巡音ルカ',
+		'巡音流歌',
+		'Kagamine Rin',
+		'Kagamine Len',
+		'KAITO',
+		'MEIKO',
+		'GUMI',
+		'Kasane Teto',
 		'初音未来',
 		'重音テト',
 		'可不',
@@ -309,4 +324,22 @@ test('catalog contains all approved singers and genres with source-specific quer
 			(tag) => tag.bilibiliQuery && tag.youtubeQuery && tag.subtitle,
 		),
 	)
+})
+
+test('collaborator aliases classify real song titles without substring false positives', () => {
+	assert.equal(
+		classifyVocalContent({
+			title: 'どりーみんチュチュ (合作音乐人：Megurine Luka)',
+		}).scene,
+		'jp_vocaloid',
+	)
+
+	for (const title of [
+		'Yanhello',
+		'Stardusty',
+		'Meguriner',
+		'Kagamine Ringtone',
+	]) {
+		assert.equal(classifyVocalContent({ title }).scene, 'other', title)
+	}
 })

@@ -12,6 +12,7 @@ import IconButton from '@/components/common/IconButton'
 import SkinThumbUpBurst from '@/components/theme/SkinThumbUpBurst'
 import { SpectrumVisualizer } from '@/features/player/components/visuals/SpectrumVisualizer'
 import { useYouTubePlayerActions } from '@/features/player/hooks/useYouTubePlayerActions'
+import { SingerTagBadges } from '@/features/vv/components/SingerTagBadges'
 import { SourceBadge } from '@/features/vv/components/SourceBadge'
 import { YouTubeAccountDialog } from '@/features/youtube/YouTubeAccountDialog'
 import { useToggleDefaultFavorite } from '@/hooks/mutations/bilibili/favorite'
@@ -336,7 +337,18 @@ export function TrackInfo({
 							)}
 							{(currentTrack.source === 'bilibili' ||
 								currentTrack.source === 'youtube') && (
-								<SourceBadge source={currentTrack.source} />
+								<SourceBadge
+									source={currentTrack.source}
+									style={styles.sourceBadge}
+								/>
+							)}
+							{currentTrack.source === 'youtube' && (
+								<SingerTagBadges
+									eager
+									videoId={currentTrack.youtubeMetadata.videoId}
+									title={currentTrack.title}
+									artistName={currentTrack.artist?.name}
+								/>
 							)}
 							{youtube.canFollow && (
 								<Button
@@ -460,12 +472,14 @@ const styles = StyleSheet.create({
 	},
 	artistRow: {
 		flexDirection: 'row',
+		flexWrap: 'wrap',
 		alignItems: 'center',
 		gap: 8,
 	},
 	artistName: {
 		flexShrink: 1,
 	},
+	sourceBadge: { alignSelf: 'center' },
 	followButton: {
 		minWidth: 64,
 	},

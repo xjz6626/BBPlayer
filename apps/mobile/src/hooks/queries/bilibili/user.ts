@@ -25,9 +25,9 @@ export const userQueryKeys = {
 	navInfo: (uid: string) => [...userQueryKeys.all, 'navInfo', uid] as const,
 }
 
-export const usePersonalInformation = () => {
+export const usePersonalInformation = (queryEnabled = true) => {
 	const hasCookie = useAppStore((s) => s.hasBilibiliCookie())
-	const enabled = hasCookie
+	const enabled = hasCookie && queryEnabled
 
 	return useTracedQuery({
 		span: { name: 'bilibili.user.self_info' },

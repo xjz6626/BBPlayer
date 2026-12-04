@@ -4,7 +4,7 @@ import { Platform, View } from 'react-native'
 import { useTheme } from 'react-native-paper'
 
 import IconButton from '@/components/common/IconButton'
-import { usePlayerRadio } from '@/features/player/hooks/usePlayerRadio'
+import { getPlayerCommentsTarget } from '@/features/vv/playerTargets'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import {
 	usePlaybackOptions,
@@ -35,7 +35,11 @@ export function MusicControls({
 	const { shuffle: shuffleMode, repeat: repeatMode } = usePlaybackOptions()
 	const currentTrack = useCurrentTrack()
 	const router = useRouter()
-	const { startRadio, isStarting } = usePlayerRadio(currentTrack)
+
+	const commentsTarget = getPlayerCommentsTarget(
+		currentTrack,
+		Platform.OS === 'android',
+	)
 
 	const commentsOpen = usePlayerCommentsPaneStore(
 		(state) => commentsPane && state.isOpen,
@@ -106,40 +110,20 @@ export function MusicControls({
 					}}
 					testID='player-mode-repeat'
 				/>
-				{currentTrack?.source === 'youtube' ? (
-					<IconButton
-						icon='radio-tower'
-						size={24}
-						iconColor={colors.onSurfaceVariant}
-						disabled={isStarting}
-						loading={isStarting}
-						onPress={() => void startRadio()}
-						testID='player-start-radio'
-						accessibilityLabel='开启相似漫游'
-					/>
-				) : (
-					<IconButton
-						icon='comment-text-outline'
-						size={24}
-						iconColor={commentsOpen ? colors.primary : colors.onSurfaceVariant}
-						disabled={currentTrack?.source !== 'bilibili'}
-						onPress={() => {
-							if (commentsPane) {
-								usePlayerCommentsPaneStore.getState().toggle()
+				<IconButton
+					icon='comment-text-outline'
+					size={24}
+					iconColor={commentsOpen ? colors.primary : colors.onSurfaceVariant}
+					disabled={!commentsTarget}
+					onPress={() => {
+						if (!commentsTarget) return
 
-								return
-							}
-
-							if (currentTrack?.source === 'bilibili') {
-								router.navigate({
-									pathname: '/comments/[bvid]',
-									params: { bvid: currentTrack.bilibiliMetadata.bvid },
-								})
-							}
-						}}
-						testID='player-open-comments'
-					/>
-				)}
+						if (commentsPane) usePlayerCommentsPaneStore.getState().toggle()
+						else router.navigate(commentsTarget)
+					}}
+					testID='player-open-comments'
+					accessibilityLabel='打开评论'
+				/>
 				<IconButton
 					icon='format-list-bulleted'
 					size={24}

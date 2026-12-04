@@ -9,7 +9,7 @@ import { runes } from 'runes2'
 
 import useResolvedColorScheme from '@/hooks/theme/useResolvedColorScheme'
 import { getGradientColors } from '@/utils/color'
-import { resolveBilibiliImageUrl } from '@/utils/imageUrl'
+import { resolveCoverImageUrl } from '@/utils/imageUrl'
 
 /**
  * 组件 Props 定义
@@ -76,13 +76,13 @@ const CoverWithPlaceHolder = memo(function CoverWithPlaceHolder({
 
 	const coverSource = useMemo(() => {
 		if (typeof cover === 'string') {
-			const resolvedUri = resolveBilibiliImageUrl(cover, 400)
+			const resolvedUri = resolveCoverImageUrl(cover, Math.max(400, size * 2))
 
 			return resolvedUri ? { uri: resolvedUri } : cover
 		}
 
 		return cover
-	}, [cover])
+	}, [cover, size])
 
 	// 加载失败后显示占位符；cover 一变（包括列表复用后换回之前失败过的 cover）就清掉失败状态重新加载
 	const [loadFailed, setLoadFailed] = useState(false)

@@ -126,13 +126,15 @@ const options = (overrides = {}) => ({
 	...overrides,
 })
 
-function engine(pages, releases = page()) {
+function engine(pages, releases = page(), artistPages = new Map()) {
 	const calls = []
+	const artistBrowseCalls = []
 	let releaseCalls = 0
 	let artistCalls = 0
 
 	return {
 		calls,
+		artistBrowseCalls,
 		get releaseCalls() {
 			return releaseCalls
 		},
@@ -141,6 +143,12 @@ function engine(pages, releases = page()) {
 		},
 		dependencies: {
 			browse: async (id, cursor) => {
+				if (id !== 'FEsubscriptions') {
+					artistBrowseCalls.push({ id, cursor })
+
+					return artistPages.get(cursor) ?? page()
+				}
+
 				calls.push({ id, cursor })
 				const result = pages.get(cursor)
 				assert(result, `Unexpected cursor: ${cursor}`)
@@ -163,18 +171,19 @@ function engine(pages, releases = page()) {
 
 const ids = (entries) => Array.from(entries, (entry) => entry.id)
 
-test('subscription feed crosses noisy pages until ten unique music uploads and preserves metadata', async () => {
+test('subscription feed crosses a noisy page and preserves metadata within its two-page budget', async () => {
 	assert.equal(TARGET_ITEMS_PER_PAGE, 10)
-	assert.equal(MAX_AUTO_FETCH_PAGES, 4)
+	assert.equal(MAX_AUTO_FETCH_PAGES, 2)
 
 	const api = engine(
 		new Map([
 			[null, page(noise('noise'), 'p2')],
-			['p2', page([...noise('noise2'), ...songs('a', 3)], 'p3')],
 			[
-				'p3',
+				'p2',
 				page(
 					[
+						...noise('noise2'),
+						...songs('a', 3),
 						...songs('b', 8),
 						song('stranger', {
 							artistName: 'Someone',
@@ -182,17 +191,18 @@ test('subscription feed crosses noisy pages until ten unique music uploads and p
 							artistUrl: '',
 						}),
 					],
-					'p4',
+					'p3',
 				),
 			],
 		]),
 	)
 
 	const result = await fetchPage(api.dependencies, options())
-	assert.equal(api.calls.length, 3)
+	assert.equal(api.calls.length, 2)
 	assert.equal(result.items.length, 11)
-	assert.equal(result.continuation, 'p4')
-	assert.deepEqual(Array.from(result.consumedCursors), ['p2', 'p3'])
+	assert.equal(result.continuation, 'p3')
+	assert.deepEqual(Array.from(result.consumedCursors), ['p2'])
+	assert.equal(api.artistBrowseCalls.length, 0)
 	assert.equal(result.items[0].authorAvatarUrl, 'https://avatar/fallback')
 	assert.equal(result.items[0].track.artistAvatarUrl, 'https://avatar/fallback')
 	assert.equal(result.items[0].publishedAtMs, now - HOUR)
@@ -201,7 +211,7 @@ test('subscription feed crosses noisy pages until ten unique music uploads and p
 	assert(result.items[0].badges.includes('日V'))
 })
 
-test('automatic filling stops after four requests and returns an unconsumed next cursor', async () => {
+test('automatic filling stops after two subscription requests and returns an unconsumed next cursor', async () => {
 	const api = engine(
 		new Map([
 			[null, page(noise('n1'), 'p2')],
@@ -212,22 +222,22 @@ test('automatic filling stops after four requests and returns an unconsumed next
 	)
 
 	const result = await fetchPage(api.dependencies, options())
-	assert.equal(api.calls.length, 4)
-	assert.equal(result.items.length, 2)
-	assert.equal(result.continuation, 'p5')
+	assert.equal(api.calls.length, 2)
+	assert.equal(result.items.length, 0)
+	assert.equal(result.continuation, 'p3')
+	assert.deepEqual(api.artistBrowseCalls, [{ id: 'UCdeco', cursor: null }])
 })
 
 test('repeated continuation cycles and self-repeating subsequent cursors terminate safely', async () => {
 	const api = engine(
 		new Map([
 			[null, page(songs('a', 2), 'p2')],
-			['p2', page(songs('b', 2), 'p3')],
-			['p3', page(songs('c', 2), 'p2')],
+			['p2', page(songs('b', 2), 'p2')],
 		]),
 	)
 
 	const result = await fetchPage(api.dependencies, options())
-	assert.equal(api.calls.length, 3)
+	assert.equal(api.calls.length, 2)
 	assert.equal(result.continuation, null)
 	const next = engine(new Map([['cursor', page(songs('a', 1), 'cursor')]]))
 	assert.equal(
@@ -323,6 +333,7 @@ test('first-page releases match followed credits, include Topic tracks, albums a
 	const result = await fetchPage(api.dependencies, options())
 	assert.equal(api.releaseCalls, 1)
 	assert.equal(result.items.length, 4)
+	assert.equal(api.artistBrowseCalls.length, 0)
 	assert(result.items.every((entry) => entry.badges.includes('新发行')))
 	assert.equal(
 		result.items.find((entry) => entry.id === 'youtube::duplicate')
@@ -374,6 +385,122 @@ test('release failure leaves subscription timeline usable and both requests star
 	assert.deepEqual(calls, ['subscriptions', 'releases'])
 	resolveFeed(page([song('ok')]))
 	assert.deepEqual(ids((await pending).items), ['youtube::ok'])
+})
+
+test('sparse first page fetches at most four artist pages concurrently and merges sorted unique releases despite an artist failure', async () => {
+	const list = artists()
+	list.artists = Array.from({ length: 5 }, (_, index) => ({
+		...followedArtist,
+		browseId: index === 0 ? followedArtist.browseId : `UCartist${index}`,
+		title: index === 0 ? followedArtist.title : `Artist ${index}`,
+	}))
+	const requests = []
+	const resolvers = new Map()
+
+	const album = {
+		kind: 'album',
+		browseId: 'MPREartist',
+		title: '新专辑',
+		subtitle: 'Album • 2026',
+		coverUrl: null,
+	}
+
+	const pending = fetchPage(
+		{
+			subscribedArtists: async () => list,
+			newReleases: async () => page([song('release')]),
+			browse: (id, cursor) => {
+				assert.equal(cursor, null)
+
+				if (id === 'FEsubscriptions')
+					return Promise.resolve(page([song('existing')]))
+				requests.push(id)
+
+				return new Promise((resolve, reject) =>
+					resolvers.set(id, { resolve, reject }),
+				)
+			},
+		},
+		options(),
+	)
+
+	await new Promise((resolve) => setImmediate(resolve))
+	assert.deepEqual(requests, ['UCdeco', 'UCartist1', 'UCartist2', 'UCartist3'])
+	resolvers
+		.get('UCdeco')
+		.resolve(
+			page([
+				song('existing', { publishedAtEstimate: now }),
+				song('latest', { publishedAtEstimate: now - 1000 }),
+			]),
+		)
+	resolvers.get('UCartist1').reject(new Error('one artist offline'))
+	resolvers.get('UCartist2').resolve(
+		page([], null, [
+			{
+				title: '最新发行',
+				items: [album, album, song('noise', { title: '雑談' })],
+			},
+			{ title: 'Related artists', items: [song('unrelated')] },
+		]),
+	)
+	resolvers
+		.get('UCartist3')
+		.resolve(page([song('older', { publishedAtEstimate: now - 2 * HOUR })]))
+
+	const result = await pending
+	assert.deepEqual(ids(result.items), [
+		'youtube::latest',
+		'youtube::existing',
+		'youtube::release',
+		'youtube::older',
+		'youtube::album:MPREartist',
+	])
+	assert.equal(result.items[0].authorId, 'UCdeco')
+	assert.equal(result.items[1].authorId, 'UCdeco')
+	assert.equal(result.items[1].publishedAtMs, now - HOUR)
+	assert.equal(result.items[4].authorId, 'UCartist2')
+	assert.equal(result.continuation, null)
+})
+
+test('artist fallback is skipped for subsequent pages and empty following lists', async () => {
+	const subsequent = engine(new Map([['next', page()]]))
+	await fetchPage(subsequent.dependencies, options({ cursor: 'next' }))
+	assert.equal(subsequent.artistBrowseCalls.length, 0)
+	assert.equal(subsequent.releaseCalls, 0)
+
+	const empty = engine(new Map([[null, page()]]))
+	empty.dependencies.subscribedArtists = async () => ({
+		artists: [],
+		ids: new Set(),
+		names: new Set(),
+		avatarByChannelId: new Map(),
+	})
+	assert.equal((await fetchPage(empty.dependencies, options())).items.length, 0)
+	assert.equal(empty.artistBrowseCalls.length, 0)
+})
+
+test('cancellation while optional artist pages settle aborts instead of returning partial results', async () => {
+	const controller = new AbortController()
+	let completeArtist
+	const api = engine(new Map([[null, page()]]))
+	const browse = api.dependencies.browse
+	api.dependencies.browse = (id, cursor) =>
+		id === 'FEsubscriptions'
+			? browse(id, cursor)
+			: new Promise((resolve) => {
+					completeArtist = resolve
+				})
+
+	const pending = fetchPage(
+		api.dependencies,
+		options({ signal: controller.signal }),
+	)
+
+	await new Promise((resolve) => setImmediate(resolve))
+	controller.abort()
+	completeArtist(page([song('late')]))
+	await assert.rejects(pending, { name: 'AbortError' })
 })
 
 test('primary feed failures and cancellation propagate, optional release success cannot hide them', async () => {
@@ -453,9 +580,10 @@ test('single-artist mode directly browses artist releases/videos and preserves p
 		{ title: 'Related artists', items: [song('unrelated')] },
 	])
 
-	const api = engine(new Map([[null, artistPage]]))
+	const api = engine(new Map(), page(), new Map([[null, artistPage]]))
 	const result = await fetchPage(api.dependencies, options({ creator }))
-	assert.deepEqual(api.calls, [{ id: 'UCdeco', cursor: null }])
+	assert.deepEqual(api.artistBrowseCalls, [{ id: 'UCdeco', cursor: null }])
+	assert.equal(api.calls.length, 0)
 	assert.equal(api.artistCalls, 0)
 	assert.equal(api.releaseCalls, 0)
 	assert.equal(result.continuation, 'artist-next')
@@ -473,6 +601,8 @@ test('single-artist mode directly browses artist releases/videos and preserves p
 	)
 
 	const next = engine(
+		new Map(),
+		page(),
 		new Map([['artist-next', page([song('next')], 'artist-next')]]),
 	)
 
@@ -674,61 +804,55 @@ test('following selector interleaves unique creators and handles exhausted sourc
 	assert.equal(interleaveFollowedCreators([], y).length, 2)
 })
 
-test('all view supports either account alone, while explicit unconnected tabs require login', () => {
-	for (const accounts of [
-		{ bilibili: true, youtube: false },
-		{ bilibili: false, youtube: true },
-	]) {
-		const state = resolveDynamicSources('all', undefined, accounts, true)
-		assert.equal(state.requiresLogin, false)
-		assert.equal(state.bEnabled, accounts.bilibili)
-		assert.equal(state.yEnabled, accounts.youtube)
-	}
+test('tabs activate exactly one platform and discard cross-source creator filters', () => {
+	for (const bConnected of [false, true])
+		for (const youtube of [false, true]) {
+			for (const source of ['bilibili', 'youtube']) {
+				const state = resolveDynamicSources(
+					source,
+					undefined,
+					{ bilibili: bConnected, youtube },
+					true,
+				)
 
-	assert(
-		resolveDynamicSources(
-			'all',
-			undefined,
-			{ bilibili: false, youtube: false },
-			true,
-		).requiresLogin,
-	)
-	assert(
-		resolveDynamicSources(
-			'youtube',
-			undefined,
-			{ bilibili: true, youtube: false },
-			true,
-		).requiresLogin,
-	)
-	assert(
-		resolveDynamicSources(
-			'bilibili',
-			undefined,
-			{ bilibili: false, youtube: true },
-			true,
-		).requiresLogin,
-	)
+				assert.equal(state.bEnabled, source === 'bilibili' && bConnected)
+				assert.equal(state.yEnabled, source === 'youtube' && youtube)
+				assert.equal(
+					state.requiresLogin,
+					!{ bilibili: bConnected, youtube }[source],
+				)
+			}
+		}
 
 	const selected = resolveDynamicSources(
-		'all',
+		'youtube',
 		creator,
 		{ bilibili: true, youtube: true },
 		true,
 	)
 
-	assert.equal(selected.bEnabled, false)
-	assert.equal(selected.yEnabled, true)
+	assert.equal(selected.selectedCreator, creator)
+
+	const switched = resolveDynamicSources(
+		'bilibili',
+		creator,
+		{ bilibili: true, youtube: true },
+		true,
+	)
+
+	assert.equal(switched.selectedCreator, undefined)
+	assert.equal(switched.bEnabled, true)
+	assert.equal(switched.yEnabled, false)
 
 	const disconnected = resolveDynamicSources(
-		'all',
+		'youtube',
 		creator,
 		{ bilibili: true, youtube: false },
 		true,
 	)
 
 	assert.equal(disconnected.selectedCreator, undefined)
-	assert.equal(disconnected.bEnabled, true)
+	assert.equal(disconnected.requiresLogin, true)
 
 	const ios = resolveDynamicSources(
 		'youtube',
@@ -740,7 +864,6 @@ test('all view supports either account alone, while explicit unconnected tabs re
 	assert.equal(ios.source, 'bilibili')
 	assert.equal(ios.yEnabled, false)
 	assert.equal(ios.bEnabled, true)
-	assert.equal(ios.requiresLogin, false)
 })
 
 test('cross-page cursor protection includes automatically consumed intermediate pages', async () => {
@@ -783,4 +906,88 @@ test('single-release collections use single action text and artist-only recommen
 		parseYouTubeArtistDynamicPage(artistPage, creator, true, now).length,
 		0,
 	)
+})
+
+test('feed hook enables and refreshes only the selected source, including following queries', async () => {
+	const { tsModuleLoader } = await import('../../../test/loadTsModule.mjs')
+
+	for (const tab of ['bilibili', 'youtube']) {
+		const requests = []
+		const refreshes = []
+		let personalEnabled
+		let followingMid
+
+		const query = (name) => ({
+			data: { pages: [] },
+			refetch: async () => {
+				refreshes.push(name)
+			},
+			isSuccess: true,
+		})
+
+		const loadHook = tsModuleLoader({
+			react: { useMemo: (fn) => fn() },
+			'react-native': { Platform: { OS: 'android' } },
+			'@tanstack/react-query': {
+				useQueryClient: () => ({ getQueryData: () => undefined }),
+			},
+			'@/features/youtube/api': { youtubeCloudKey: ['youtube', 'cloud'] },
+			'@/features/youtube/YouTubeAccountDialog': {
+				useYouTubeAccount: () => ({
+					data: { revision: 'account' },
+					isPending: false,
+				}),
+			},
+			'@/hooks/queries/bilibili/dynamic': {
+				useBilibiliDynamicFeed: (_mid, enabled) => {
+					requests.push(['bilibili', enabled])
+
+					return query('bilibili')
+				},
+				useBilibiliFollowings: (mid) => {
+					followingMid = mid
+
+					return query('followings')
+				},
+			},
+			'@/hooks/queries/bilibili/user': {
+				usePersonalInformation: (enabled) => {
+					personalEnabled = enabled
+
+					return { ...query('personal'), data: { mid: 123 } }
+				},
+			},
+			'@/hooks/stores/useAppStore': () => true,
+			'@/hooks/utils/useTracedQuery': {
+				useTracedQuery: (config) => {
+					requests.push(['artists', config.enabled])
+
+					return query('artists')
+				},
+				useTracedInfiniteQuery: (config) => {
+					requests.push(['youtube', config.enabled])
+
+					return query('youtube')
+				},
+			},
+		})
+
+		const { useVVUnifiedDynamicFeed } = loadHook('features/vv/dynamicFeed.ts')
+		const feed = useVVUnifiedDynamicFeed(tab, undefined, true)
+		assert.deepEqual(requests, [
+			['bilibili', tab === 'bilibili'],
+			['artists', tab === 'youtube'],
+			['youtube', tab === 'youtube'],
+		])
+		assert.equal(personalEnabled, tab === 'bilibili')
+		assert.equal(followingMid, tab === 'bilibili' ? 123 : undefined)
+		await feed.refetch()
+		assert.deepEqual(
+			refreshes.sort((a, b) => a.localeCompare(b)),
+			(tab === 'bilibili'
+				? ['bilibili', 'personal', 'followings']
+				: ['artists', 'youtube']
+			).sort((a, b) => a.localeCompare(b)),
+		)
+	}
 })

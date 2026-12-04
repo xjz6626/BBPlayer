@@ -241,12 +241,6 @@ export function SearchUserHeader({ query }: SearchUserHeaderProps) {
 						) : null}
 					</Touchable>
 				</View>
-				<Text
-					variant='titleMedium'
-					style={[styles.videoSectionTitle, { color: colors.onSurface }]}
-				>
-					相关视频
-				</Text>
 			</View>
 		)
 	}
@@ -317,12 +311,6 @@ export function SearchUserHeader({ query }: SearchUserHeaderProps) {
 					)
 				})}
 			</ScrollView>
-			<Text
-				variant='titleMedium'
-				style={[styles.videoSectionTitle, { color: colors.onSurface }]}
-			>
-				相关视频
-			</Text>
 		</View>
 	)
 }
@@ -365,12 +353,6 @@ const styles = StyleSheet.create({
 		fontWeight: 'bold',
 		paddingHorizontal: 16,
 		marginBottom: 10,
-	},
-	videoSectionTitle: {
-		fontWeight: 'bold',
-		paddingHorizontal: 16,
-		marginTop: 18,
-		marginBottom: 4,
 	},
 	singleCardWrapper: {
 		marginHorizontal: 16,

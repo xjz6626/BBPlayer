@@ -1,9 +1,14 @@
+import { VIRTUAL_SINGERS, VOCAL_CONTEXT } from '@/features/vv/singerTags'
 import type { UnifiedMusicTrack, VVScene } from '@/features/vv/types'
 
 export interface VocalContentInput {
 	title: string
 	artistName?: string
 	tags?: readonly string[]
+	keywords?: readonly string[]
+	description?: string
+	album?: string
+	subtitle?: string
 	tid?: number
 	tid_v2?: number
 	tname?: string
@@ -19,13 +24,13 @@ export interface VocalContentClassification {
 }
 
 const CN =
-	/洛天依|言和|乐正绫|樂正綾|乐正龙牙|徵羽摩柯|墨清弦|星尘|星塵|海伊|赤羽|苍穹|诗岸|詩岸|永夜minus|五维介质|vsinger|ace虚拟歌姬|synthesizer v\s*中文|x studio|中v|中术力口|翻调|本家/i
+	/洛天依|言和|乐正绫|樂正綾|乐正龙牙|徵羽摩柯|墨清弦|星尘|星塵|海伊|赤羽|苍穹|诗岸|詩岸|永夜minus|五维介质|\b(?:luo\s*tianyi|yuezheng\s*ling|yanhe|xingchen|stardust)\b|vsinger|ace虚拟歌姬|synthesizer v\s*中文|x studio|中v|中术力口|翻调|本家/i
 
 const JP =
-	/初音ミク|初音未来|\bmiku\b|重音テト|\bteto\b|可不|\bkafu\b|鏡音(?:リン|レン|双子)|镜音|巡音ルカ|\b(?:meiko|kaito|gumi|ia|utau|vocaloid|cevio)\b|\bv?\s*flower\b|星界|ずんだもん|ボカロ|プロセカ|project sekai|deco\*?27|ピノキオピー|pinocchiop|稲葉曇|inabakumori|柊キライ|kanaria|wowaka|米津玄師|ハチ|なとり|いよわ|iyowa|sasakure\.uk|r-906|原口沙輔|きくお|kikuo|日v|日术力口/i
+	/初音ミク|初音未来|\bmiku\b|重音テト|\bteto\b|可不|\bkafu\b|鏡音(?:リン|レン|双子)|镜音|巡音ルカ|巡音流歌|\bmegurine(?:\s+luka)?\b|\bkagamine\s+(?:rin|len)\b|\b(?:meiko|kaito|gumi|ia|utau|vocaloid|cevio)\b|\bv?\s*flower\b|星界|ずんだもん|ボカロ|プロセカ|project sekai|deco\*?27|ピノキオピー|pinocchiop|稲葉曇|inabakumori|柊キライ|kanaria|wowaka|米津玄師|ハチ|なとり|いよわ|iyowa|sasakure\.uk|r-906|原口沙輔|きくお|kikuo|日v|日术力口/i
 
 const ANIME =
-	/\b(?:op|ed|ost|anime|anisong)\b|アニメ|主題歌|主题曲|挿入歌|劇伴|动漫|番剧|tv size|剧场版|劇場版|\blisa\b|\baimer\b|yoasobi|reona|澤野弘之|泽野弘之|梶浦由記|結束バンド|ave mujica|mygo/i
+	/\b(?:op|ed|ost|anime|anisong)\b|アニメ|主題歌|主题曲|挿入歌|劇伴|动漫|番剧|tv size|剧场版|劇場版|\blisa\b|\baimer\b|yoasobi|reona|澤野弘之|泽野弘之|梶浦由記|結束バンド|ave mujica|mygo|\bcv\.|声優|声优|キャラクターソング|キャラソン|soundtrack|原声带|原聲帶|\bado\b|星街(?:彗星|すいせい)|\bsuisei\b|花[谱譜]|konomi\s*suzuki|鈴木このみ|\bclaris\b|\begoist\b|hololive|ホロライブ/i
 
 const NOISE =
 	/雑談|杂谈|直播|生配信|配信アーカイブ|直播回放|教程|教学|开箱|unboxing|\breaction\b|\btutorial\b|\blivestream\b|\blive stream\b|making of|behind the scenes|メイキング|告知|お知らせ|饭拍|乐评|#shorts/i
@@ -38,6 +43,10 @@ export function classifyVocalContent(
 		input.title,
 		input.artistName ?? '',
 		...(input.tags ?? []),
+		...(input.keywords ?? []),
+		input.album ?? '',
+		input.subtitle ?? '',
+		input.description?.slice(0, 500) ?? '',
 	].join(' ')
 
 	const inVocalZone =
@@ -45,8 +54,17 @@ export function classifyVocalContent(
 		input.tid_v2 === 2022 ||
 		/VOCALOID|V[·・]U/i.test(input.tname ?? '')
 
-	const cn = CN.test(content)
-	const jp = JP.test(content)
+	const singers = VIRTUAL_SINGERS.filter(
+		(singer) =>
+			(!['狐子', '羽累'].includes(singer.name) ||
+				VOCAL_CONTEXT.test(content)) &&
+			singer.aliases.test(content.normalize('NFKC')),
+	)
+
+	const cnSinger = singers.some((singer) => singer.scene === 'cn_vocaloid')
+	const jpSinger = singers.some((singer) => singer.scene === 'jp_vocaloid')
+	const cn = cnSinger || (!jpSinger && CN.test(content))
+	const jp = jpSinger || JP.test(content)
 	const anime = ANIME.test(content)
 
 	const scene = cn
@@ -59,8 +77,14 @@ export function classifyVocalContent(
 					? 'cn_vocaloid'
 					: 'other'
 
+	const noiseContent = [
+		input.title,
+		input.artistName ?? '',
+		...(input.tags ?? []),
+	].join(' ')
+
 	const isNoise =
-		NOISE.test(content) ||
+		NOISE.test(noiseContent) ||
 		input.mediaKind === 'short' ||
 		input.mediaKind === 'live' ||
 		((input.duration ?? 0) > 900 &&

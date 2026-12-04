@@ -9,11 +9,17 @@ import type {
 	UnifiedMusicTrack,
 	VVScene,
 } from '@/features/vv/types'
+import { toUnifiedBilibiliTrack } from '@/features/vv/types'
 import type { YouTubeShelf } from '@/features/youtube/types'
+import type {
+	WeeklyRankData,
+	WeeklyRankEntry,
+} from '@/lib/services/weeklyVocalRank'
 import type {
 	BilibiliRecommendationItem,
 	BilibiliVideoDetails,
 } from '@/types/apis/bilibili'
+import { mapBilibiliVideoDetailsToTrack } from '@/utils/bilibili-track'
 
 const TAG_ALIASES = new Map<string, RegExp>([
 	['luotianyi', /洛天依|luo\s*tianyi/i],
@@ -227,4 +233,74 @@ export function needsSceneRecall(
 	)
 
 	return interleaveTracks(focused, []).length < minimum
+}
+
+const NON_MAIN_SECTION =
+	/历史|回顾|年前|往期|过去|翻调|副榜|新曲|pick|super\s*hit|op|ed/i
+
+type MainRankEntry = WeeklyRankEntry & {
+	rank: number
+	detail: BilibiliVideoDetails
+}
+
+function validRankEntries(entries: WeeklyRankEntry[]): MainRankEntry[] {
+	return entries.filter(
+		(entry): entry is MainRankEntry =>
+			entry.type === 'rank' &&
+			!!entry.detail &&
+			Number.isInteger(entry.rank) &&
+			(entry.rank ?? 0) > 0,
+	)
+}
+
+/** Never combine ranks from different sections, including historical champions. */
+export function getWeeklyMainEntries(weekly?: WeeklyRankData) {
+	const sections = weekly?.sections ?? []
+
+	const eligible = sections.filter(
+		(section) => !NON_MAIN_SECTION.test(section.title),
+	)
+
+	const section =
+		sections.find((item) => item.title.trim() === '主榜') ??
+		eligible.find((item) => /主榜|正榜|本期/.test(item.title)) ??
+		eligible
+			.map((item) => ({ item, entries: validRankEntries(item.entries) }))
+			.filter(
+				({ entries }) =>
+					entries.some((entry) => entry.rank === 1) &&
+					entries.some((entry) => entry.rank === 2),
+			)
+			.sort((a, b) => b.entries.length - a.entries.length)[0]?.item
+
+	const ranks = new Set<number>()
+	const videos = new Set<string>()
+	const keys = new Set<string>()
+
+	return validRankEntries(section?.entries ?? [])
+		.sort((a, b) => a.rank - b.rank)
+		.flatMap((entry) => {
+			const track = toUnifiedBilibiliTrack(
+				mapBilibiliVideoDetailsToTrack(entry.detail),
+				{ tid: 30 },
+			)
+
+			const bvid = entry.detail.bvid || entry.bvid
+
+			if (
+				ranks.has(entry.rank) ||
+				videos.has(bvid) ||
+				keys.has(track.uniqueKey)
+			)
+				return []
+			ranks.add(entry.rank)
+			videos.add(bvid)
+			keys.add(track.uniqueKey)
+
+			return [{ rank: entry.rank, track }]
+		})
+}
+
+export function getWeeklyTracks(weekly?: WeeklyRankData) {
+	return getWeeklyMainEntries(weekly).map((entry) => entry.track)
 }

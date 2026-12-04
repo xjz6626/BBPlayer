@@ -668,7 +668,7 @@ class ExpoOrpheusModule : Module() {
             withContext(Dispatchers.IO) {
                 require(body.length < 100_000)
                 val payload = YouTubeMusicClient.json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
-                YouTubeMusicClient.request(YouTubeAccountStore(context).read(), endpoint, payload, subscriptions).toString()
+                YouTubeMusicClient.requestRawJson(YouTubeAccountStore(context).read(), endpoint, payload, subscriptions)
             }
         }
 

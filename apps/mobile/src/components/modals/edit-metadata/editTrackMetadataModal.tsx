@@ -5,6 +5,7 @@ import { Dialog, TextInput } from 'react-native-paper'
 
 import Button from '@/components/common/Button'
 import IconButton from '@/components/common/IconButton'
+import { SingerTagBadges } from '@/features/vv/components/SingerTagBadges'
 import { useEditTrackMetadata } from '@/hooks/mutations/db/track'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import type { Track } from '@/types/core/media'
@@ -82,6 +83,14 @@ export default function EditTrackMetadataModal({ track }: { track: Track }) {
 		<>
 			<Dialog.Title>编辑歌曲信息</Dialog.Title>
 			<Dialog.Content style={styles.content}>
+				{track.source === 'youtube' && (
+					<SingerTagBadges
+						eager
+						videoId={track.youtubeMetadata.videoId}
+						title={track.title}
+						artistName={track.artist?.name}
+					/>
+				)}
 				<TextInput
 					label='标题'
 					value={title}

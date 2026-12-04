@@ -26,10 +26,10 @@ import { useResponsiveLayout } from '@/hooks/ui/useResponsiveLayout'
 import { playlistService } from '@/lib/services/playlistService'
 import type { Playlist } from '@/types/core/media'
 import { toastAndLogError } from '@/utils/error-handling'
-import { resolveTrackCover } from '@/utils/imageUrl'
 import { getInternalPlayUri } from '@/utils/player'
 import { formatDurationToText, formatRelativeTime } from '@/utils/time'
 import toast from '@/utils/toast'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 interface PlaylistHeaderProps {
 	playlist: Playlist & { validTrackCount: number }

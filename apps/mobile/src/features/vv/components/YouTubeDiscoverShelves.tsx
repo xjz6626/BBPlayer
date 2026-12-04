@@ -9,6 +9,8 @@ import {
 	type UnifiedMusicTrack,
 } from '@/features/vv/types'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { useEnrichYouTubeTrackTags } from '@/features/vv/youtubeTagEnrichment'
+import { formatYouTubeCollectionSubtitle } from '@/features/youtube/collectionMetadata'
 import type { YouTubeItem, YouTubeShelf } from '@/features/youtube/types'
 
 function itemKey(item: YouTubeItem) {
@@ -42,6 +44,18 @@ export function YouTubeDiscoverShelves({
 }) {
 	const actions = useUnifiedTrackActions()
 
+	const enrichedTracks = useEnrichYouTubeTrackTags(
+		shelves.flatMap((shelf) =>
+			shelf.items.flatMap((item) =>
+				item.kind === 'song' ? [toUnifiedYouTubeTrack(item)] : [],
+			),
+		),
+	)
+
+	const trackMap = new Map(
+		enrichedTracks.map((track) => [track.uniqueKey, track]),
+	)
+
 	const play = (item: UnifiedMusicTrack) => {
 		void actions.playNow(item).catch(() => undefined)
 	}
@@ -66,7 +80,9 @@ export function YouTubeDiscoverShelves({
 					>
 						{shelf.items.flatMap((item) => {
 							if (item.kind === 'song') {
-								const track = toUnifiedYouTubeTrack(item)
+								const track =
+									trackMap.get(`youtube::${item.videoId}`) ??
+									toUnifiedYouTubeTrack(item)
 
 								if (track.score === 0) return []
 
@@ -117,7 +133,7 @@ export function YouTubeDiscoverShelves({
 											variant='bodySmall'
 											numberOfLines={1}
 										>
-											{item.subtitle}
+											{formatYouTubeCollectionSubtitle(item)}
 										</Text>
 									</View>
 								</TouchableRipple>,

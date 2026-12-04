@@ -13,6 +13,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
 import expo.modules.orpheus.telemetry.LogTags
+import expo.modules.orpheus.youtube.YouTubeImageUrl
 import java.util.concurrent.Executors
 
 @androidx.media3.common.util.UnstableApi
@@ -49,7 +50,7 @@ class GlideBitmapLoader(private val context: Context) : BitmapLoader {
             )
             val glideBitmap = Glide.with(context)
                 .asBitmap()
-                .load(uri)
+                .load(YouTubeImageUrl.resolve(uri.toString()))
                 .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                 .submit(512, 512)
                 .get()

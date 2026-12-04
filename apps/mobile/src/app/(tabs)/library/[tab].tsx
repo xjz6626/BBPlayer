@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from 'expo-router'
 import { useEffect, useState, useTransition } from 'react'
 import { Platform, ScrollView, StyleSheet, View } from 'react-native'
-import { Chip, Text, useTheme } from 'react-native-paper'
+import { Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { TabBar, TabView } from 'react-native-tab-view'
 
@@ -11,6 +11,7 @@ import CollectionListComponent from '@/features/library/collection/CollectionLis
 import FavoriteFolderListComponent from '@/features/library/favorite/FavoriteFolderList'
 import LocalPlaylistListComponent from '@/features/library/local/LocalPlaylistList'
 import MultiPageVideosListComponent from '@/features/library/multipage/MultiPageVideosList'
+import { VVFilterChip } from '@/features/vv/components/VVFilterChip'
 import {
 	resolveLibraryTab,
 	type BilibiliLibraryTab,
@@ -51,14 +52,14 @@ function BilibiliLibraryView({
 				contentContainerStyle={styles.chips}
 			>
 				{BILIBILI_TABS.map((item) => (
-					<Chip
+					<VVFilterChip
 						compact
 						key={item.key}
 						selected={tab === item.key}
 						onPress={() => onChange(item.key)}
 					>
 						{item.label}
-					</Chip>
+					</VVFilterChip>
 				))}
 			</ScrollView>
 			{tab === 'favorite' ? (

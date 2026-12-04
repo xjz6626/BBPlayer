@@ -28,6 +28,10 @@ import expo.modules.orpheus.manager.DolbySupport
 import expo.modules.orpheus.manager.DownloadQualityStore
 import expo.modules.orpheus.network.BilibiliFallbackDataSource
 import expo.modules.orpheus.network.BilibiliStreamUrls
+import expo.modules.orpheus.youtube.YouTubeChunkedDataSource
+import expo.modules.orpheus.youtube.YouTubeRepository
+import expo.modules.orpheus.youtube.YouTubeStreamSpec
+import expo.modules.orpheus.youtube.mergePlaybackHeaders
 import expo.modules.orpheus.telemetry.LogTags
 import expo.modules.bbplayernative.telemetry.NativeLog
 import expo.modules.orpheus.telemetry.OrpheusTelemetry
@@ -98,7 +102,9 @@ object DownloadUtil {
                 .setUpstreamDataSourceFactory(upstreamFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .setCacheKeyFactory { dataSpec ->
-                    if (isBilibiliUri(dataSpec.uri)) {
+                    if (isYouTubeUri(dataSpec.uri)) {
+                        dataSpec.uri.toString()
+                    } else if (isBilibiliUri(dataSpec.uri)) {
                         playbackCacheKeyOf(dataSpec.uri)
                     } else {
                         dataSpec.key ?: dataSpec.uri.toString()
@@ -111,7 +117,9 @@ object DownloadUtil {
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .setCacheWriteDataSinkFactory(null)
                 .setCacheKeyFactory { dataSpec ->
-                    if (isBilibiliUri(dataSpec.uri)) {
+                    if (isYouTubeUri(dataSpec.uri)) {
+                        dataSpec.uri.toString()
+                    } else if (isBilibiliUri(dataSpec.uri)) {
                         downloadCacheKeyOf(dataSpec.uri)
                     } else {
                         dataSpec.key ?: dataSpec.uri.toString()
@@ -139,6 +147,8 @@ object DownloadUtil {
     private val pinnedPlaybackQualities = ConcurrentHashMap<String, String>()
 
     fun isBilibiliUri(uri: Uri): Boolean = uri.scheme == "orpheus" && uri.host == "bilibili"
+
+    fun isYouTubeUri(uri: Uri): Boolean = uri.scheme == "orpheus" && uri.host == "youtube"
 
     /** 当前（或最近一次）播放这首歌时实际请求的音质；还没打开过则为 null */
     fun pinnedPlaybackQualityOf(uriString: String): String? = pinnedPlaybackQualities[uriString]
@@ -206,12 +216,13 @@ object DownloadUtil {
      * high 沿用不带后缀的旧 key，升级前缓存的内容（当时都是 high）还能继续命中
      */
     fun playbackCacheKeyOf(uriString: String, quality: String): String {
+        if (isYouTubeUri(uriString.toUri())) return uriString
         val normalized = AudioQualityStore.normalizePreference(quality)
         return if (normalized == AudioQualityStore.PREF_HIGH) uriString else "$uriString|q=$normalized"
     }
 
-    private fun playbackCacheKeyOf(uri: Uri): String =
-        playbackCacheKeyOf(
+    internal fun playbackCacheKeyOf(uri: Uri): String =
+        if (isYouTubeUri(uri)) uri.toString() else playbackCacheKeyOf(
             stripQuality(uri).toString(),
             qualityParamOf(uri) ?: playableQualityOf(GeneralStorage.getPreferredAudioQuality()),
         )
@@ -296,9 +307,14 @@ object DownloadUtil {
         // 和 open 时一样去掉定档参数再拼 key；档位优先用 open 时锁定的实际档位
         val uri = uriString.toUri()
         val baseUri = stripQuality(uri).toString()
-        val quality = pinnedCacheQualities[baseUri]
-            ?: playableQualityOf(qualityParamOf(uri) ?: GeneralStorage.getPreferredAudioQuality())
-        val cacheKey = playbackCacheKeyOf(baseUri, quality)
+        val cacheKey = if (isYouTubeUri(uri)) {
+            uri.getQueryParameter("videoId")?.let(YouTubeRepository::invalidateAudio)
+            uri.toString()
+        } else {
+            val quality = pinnedCacheQualities[baseUri]
+                ?: playableQualityOf(qualityParamOf(uri) ?: GeneralStorage.getPreferredAudioQuality())
+            playbackCacheKeyOf(baseUri, quality)
+        }
         val cache = DownloadCache.getLruCache(context)
         synchronized(streamIdentityLock) {
             removeCachedStream(cache, cacheKey)
@@ -393,8 +409,19 @@ object DownloadUtil {
         )
             .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0")
 
+        // setUserAgent appends a second UA after DataSpec headers. YouTube supplies its own
+        // client headers; use the same connection pool without changing Bilibili's factory.
+        val youtubeDataSourceFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(
+            expo.modules.orpheus.network.OkHttpClientManager.okHttpClient
+        )
+
         return ResolvingDataSource.Factory(
-            DataSource.Factory { BilibiliFallbackDataSource(httpDataSourceFactory) },
+            DataSource.Factory {
+                YouTubeChunkedDataSource(
+                    youtubeDataSourceFactory,
+                    DataSource.Factory { BilibiliFallbackDataSource(httpDataSourceFactory) },
+                )
+            },
             StreamResolver(forPlayback, cache)
         )
     }
@@ -442,6 +469,9 @@ object DownloadUtil {
         override fun open(dataSpec: DataSpec): Long {
             val uri = dataSpec.uri
             if (!isBilibiliUri(uri)) {
+                if (isYouTubeUri(uri)) {
+                    pinnedPlaybackSources[uri.toString()] = isFullyCachedInDownloadCache(context, uri.toString())
+                }
                 activeDataSource = downloadDataSource
                 return downloadDataSource.open(dataSpec)
             }
@@ -483,11 +513,11 @@ object DownloadUtil {
     ) : ResolvingDataSource.Resolver {
         override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
             val requestUri = dataSpec.uri
-            if (requestUri.scheme == "orpheus" && requestUri.host == "youtube") {
+            if (isYouTubeUri(requestUri)) {
                 try {
-                    val audio = expo.modules.orpheus.youtube.YouTubeRepository.resolveAudio(
-                        requestUri.getQueryParameter("videoId").orEmpty())
-                    val cacheKey = if (forPlayback) playbackCacheKeyOf(requestUri) else downloadCacheKeyOf(requestUri)
+                    val videoId = requestUri.getQueryParameter("videoId").orEmpty()
+                    val audio = YouTubeRepository.resolveAudio(videoId)
+                    val cacheKey = requestUri.toString()
                     checkStreamIdentity(cache, cacheKey, "youtube:${audio.streamId}")
                     val quality = AudioQualityInfo("standard", "normal", null, audio.codecs,
                         audio.bandwidth, false, false)
@@ -495,7 +525,8 @@ object DownloadUtil {
                     else DownloadQualityStore.put(cacheKey, quality)
                     return dataSpec.buildUpon().setUri(audio.url.toUri())
                         .setKey(requestUri.toString())
-                        .setHttpRequestHeaders(mapOf("User-Agent" to "Mozilla/5.0"))
+                        .setHttpRequestHeaders(mergePlaybackHeaders(dataSpec.httpRequestHeaders, audio.headers))
+                        .setCustomData(YouTubeStreamSpec(videoId, audio.streamId, audio.contentLength))
                         .build()
                 } catch (e: StreamMismatchException) {
                     throw e

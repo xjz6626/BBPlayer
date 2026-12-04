@@ -3,7 +3,9 @@ import { ScrollView, StyleSheet, View } from 'react-native'
 import { Text, TouchableRipple } from 'react-native-paper'
 
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
+import { formatYouTubeCollectionSubtitle } from '@/features/youtube/collectionMetadata'
 import type { YouTubeCollectionItem } from '@/features/youtube/types'
+import { resolveCoverImageUrl } from '@/utils/imageUrl'
 
 export function openYouTubeCollection(item: YouTubeCollectionItem) {
 	router.push({
@@ -13,7 +15,7 @@ export function openYouTubeCollection(item: YouTubeCollectionItem) {
 			browseId: item.browseId,
 			title: item.title,
 			subtitle: item.subtitle,
-			coverUrl: item.coverUrl ?? '',
+			coverUrl: resolveCoverImageUrl(item.coverUrl) ?? '',
 			params: item.params,
 		},
 	})
@@ -55,7 +57,7 @@ export function YouTubeCollectionShelf({
 							<CoverWithPlaceHolder
 								id={item.browseId}
 								title={item.title}
-								cover={item.coverUrl}
+								cover={resolveCoverImageUrl(item.coverUrl)}
 								size={136}
 							/>
 							<Text
@@ -68,12 +70,7 @@ export function YouTubeCollectionShelf({
 								variant='bodySmall'
 								numberOfLines={1}
 							>
-								{item.kind === 'artist'
-									? '歌手'
-									: item.kind === 'album'
-										? '专辑'
-										: '歌单'}{' '}
-								· {item.subtitle}
+								{formatYouTubeCollectionSubtitle(item)}
 							</Text>
 						</View>
 					</TouchableRipple>

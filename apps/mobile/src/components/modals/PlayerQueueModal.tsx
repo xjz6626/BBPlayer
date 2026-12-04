@@ -11,7 +11,7 @@ import {
 import Color from 'color'
 import type { RefObject } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import {
 	GestureDetector,
 	GestureHandlerRootView,
@@ -24,20 +24,36 @@ import Animated, {
 	useSharedValue,
 } from 'react-native-reanimated'
 
+import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
 import { MenuView } from '@/components/common/FunctionalMenu'
 import IconButton from '@/components/common/IconButton'
 import { alert } from '@/components/modals/AlertModal'
+import { SourceBadge } from '@/features/vv/components/SourceBadge'
+import { favoriteYouTubeQueueTracks } from '@/features/vv/queueFavorite'
+import { youtubeTagCache } from '@/features/vv/youtubeTagEnrichment'
+import {
+	getEditableYouTubePlaylists,
+	createYouTubePlaylist,
+	addSongToYouTubePlaylist,
+	likeYouTubeSong,
+	youtubeCloudKey,
+} from '@/features/youtube/api'
+import type { YouTubeSongItem } from '@/features/youtube/types'
+import { useYouTubeAccount } from '@/features/youtube/YouTubeAccountDialog'
 import useCurrentTrackIdHook from '@/hooks/player/useCurrentTrackId'
 import { useIsCurrentTrack } from '@/hooks/player/useIsCurrentTrack'
+import { favoriteListQueryKeys } from '@/hooks/queries/bilibili/favorite'
 import { usePlayerQueue, useShuffleMode } from '@/hooks/queries/orpheus'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStore'
 import usePlayerStore from '@/hooks/stores/usePlayerStore'
 import { useDeferredSheetAction } from '@/hooks/ui/useDeferredSheetAction'
 import { useMenuActions } from '@/hooks/ui/useMenuActions'
+import { queryClient } from '@/lib/config/queryClient'
 import { clearPlaybackQueue } from '@/lib/player/playbackSession'
 import { toastAndLogError } from '@/utils/error-handling'
 import * as Haptics from '@/utils/haptics'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 const CLEAR_QUEUE_ICON = Icon.select({
 	ios: 'trash',
@@ -86,6 +102,12 @@ const TrackItem = memo(
 		const colors = useTheme().colors
 		const isCurrentTrack = useIsCurrentTrack(track.id)
 
+		const source = track.id.startsWith('bilibili::')
+			? 'bilibili'
+			: track.id.startsWith('youtube::')
+				? 'youtube'
+				: null
+
 		const dragPan = usePanGesture({
 			activateAfterLongPress: 300,
 			runOnJS: true,
@@ -127,6 +149,12 @@ const TrackItem = memo(
 								flex: 1,
 							}}
 						>
+							<CoverWithPlaceHolder
+								id={track.id}
+								title={track.title ?? ''}
+								cover={resolveTrackCover(track.id, track.artwork)}
+								size={40}
+							/>
 							<View
 								style={{
 									paddingRight: 0,
@@ -142,13 +170,23 @@ const TrackItem = memo(
 								>
 									{track.title}
 								</Text>
-								<Text
-									variant='bodySmall'
-									style={{ fontWeight: 'thin' }}
-									numberOfLines={1}
+								<View
+									style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
 								>
-									{track.artist ?? '未知作者'}
-								</Text>
+									{source && (
+										<SourceBadge
+											source={source}
+											style={{ paddingVertical: 0 }}
+										/>
+									)}
+									<Text
+										variant='bodySmall'
+										numberOfLines={1}
+										style={{ flex: 1 }}
+									>
+										{track.artist ?? '未知作者'}
+									</Text>
+								</View>
 							</View>
 						</View>
 					</Touchable>
@@ -254,8 +292,12 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 	const hasBilibiliCookie = useAppStore((state) => state.hasBilibiliCookie())
 	const { data: personalInformation } = usePersonalInformation()
 
-	const { mutate: batchAddToDefaultFavorite, isPending: isFavoriting } =
-		useBatchAddToDefaultFavorite()
+	const { mutateAsync: batchAddToDefaultFavorite } =
+		useBatchAddToDefaultFavorite({ silent: true })
+
+	const [isFavoriting, setIsFavoriting] = useState(false)
+	const favoritingRef = useRef(false)
+	const { data: youtubeAccount } = useYouTubeAccount()
 
 	const queueBvids = useMemo(
 		() =>
@@ -268,6 +310,30 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 					}),
 				),
 			),
+		[queue],
+	)
+
+	const queueYouTubeTracks = useMemo<YouTubeSongItem[]>(
+		() =>
+			Platform.OS !== 'android'
+				? []
+				: queue.flatMap((track) => {
+						const [source, videoId] = track.id.split('::')
+
+						return source === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(videoId)
+							? [
+									{
+										kind: 'song',
+										videoId,
+										title: track.title?.trim() || videoId,
+										artistName: track.artist ?? '',
+										artistUrl: '',
+										coverUrl: track.artwork ?? null,
+										duration: track.duration ?? 0,
+									},
+								]
+							: []
+					}),
 		[queue],
 	)
 
@@ -299,28 +365,80 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 		await Orpheus.removeTrack(index)
 	}, [])
 
-	const favoriteQueueHandler = useCallback(() => {
-		if (queueBvids.length === 0) {
-			toast.info('队列中没有可收藏的 Bilibili 视频')
+	const favoriteQueueHandler = useCallback(async () => {
+		if (favoritingRef.current) return
+		const hasBilibili = queueBvids.length > 0
+		const hasYouTube = queueYouTubeTracks.length > 0
+		const bilibiliMid = hasBilibiliCookie ? personalInformation?.mid : undefined
 
-			return
-		}
-
-		if (!hasBilibiliCookie || !personalInformation?.mid) {
+		if (hasBilibili && !hasYouTube && !bilibiliMid) {
 			toast.info('请先登录 B 站账号')
 
 			return
 		}
 
-		batchAddToDefaultFavorite({
-			bvids: queueBvids,
-			userMid: personalInformation.mid,
-		})
+		if (hasYouTube && !hasBilibili && !youtubeAccount) {
+			toast.info('请先登录 YouTube Music 账号')
+
+			return
+		}
+
+		favoritingRef.current = true
+		setIsFavoriting(true)
+		const summary: string[] = []
+
+		try {
+			if (hasBilibili) {
+				if (!bilibiliMid) summary.push('已跳过 B 站（未登录）')
+				else {
+					try {
+						const result = await batchAddToDefaultFavorite({
+							bvids: queueBvids,
+							userMid: bilibiliMid,
+						})
+
+						summary.push(
+							`B 站「${result.folderTitle}」新增 ${result.successCount}，重复 ${result.alreadyFavoriteCount}，失败 ${result.failedCount}`,
+						)
+					} catch {
+						summary.push('B 站收藏失败')
+					}
+				}
+			}
+
+			if (hasYouTube) {
+				if (!youtubeAccount) summary.push('已跳过 YouTube Music（未登录）')
+				else {
+					const result = await favoriteYouTubeQueueTracks(queueYouTubeTracks, {
+						youtubeTagCache,
+						getEditableYouTubePlaylists,
+						createYouTubePlaylist,
+						addSongToYouTubePlaylist,
+						likeYouTubeSong,
+					})
+
+					summary.push(
+						`YTM vocaloid ${result.vocaloidAdded}，anime ${result.animeAdded}，喜欢 ${result.likedAdded}，重复 ${result.duplicateCount}，失败 ${result.failedCount}`,
+					)
+				}
+			}
+
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: favoriteListQueryKeys.all }),
+				queryClient.invalidateQueries({ queryKey: youtubeCloudKey }),
+			])
+			toast.info('队列收藏完成', { description: summary.join('；') })
+		} finally {
+			favoritingRef.current = false
+			setIsFavoriting(false)
+		}
 	}, [
-		batchAddToDefaultFavorite,
+		queueBvids,
+		queueYouTubeTracks,
 		hasBilibiliCookie,
 		personalInformation,
-		queueBvids,
+		youtubeAccount,
+		batchAddToDefaultFavorite,
 	])
 
 	const updateDropTarget = useCallback(
@@ -522,7 +640,11 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 				android: import('@expo/material-symbols/star.xml'),
 			}),
 			onPress: favoriteQueueHandler,
-			attributes: { disabled: isFavoriting || queueBvids.length === 0 },
+			attributes: {
+				disabled:
+					isFavoriting ||
+					(queueBvids.length === 0 && queueYouTubeTracks.length === 0),
+			},
 		},
 		{
 			title: '保存为播放列表',

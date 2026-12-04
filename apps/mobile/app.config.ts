@@ -121,8 +121,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 		android: {
 			adaptiveIcon: {
 				foregroundImage: './assets/images/adaptive-icon.png',
-				monochromeImage: './assets/images/adaptive-icon.png',
-				backgroundColor: '#ffffff',
+				backgroundImage: './assets/images/adaptive-icon-background.png',
+				monochromeImage: './assets/images/monochrome-icon.png',
+				backgroundColor: '#e0f0f2',
 			},
 			package: getUniqueIdentifier(),
 			versionCode: versionCode,

@@ -16,6 +16,7 @@ import {
 	type UnifiedMusicTrack,
 } from '@/features/vv/types'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { useEnrichYouTubeTrackTags } from '@/features/vv/youtubeTagEnrichment'
 import { AddSongToYouTubePlaylistModal } from '@/features/youtube/AddSongToYouTubePlaylistModal'
 import {
 	browseYouTubeMusic,
@@ -148,7 +149,7 @@ export function YouTubeCollectionView({
 
 	const songs = items.flatMap((item) => (item.kind === 'song' ? [item] : []))
 
-	const rows = useMemo(() => {
+	const collectionRows = useMemo(() => {
 		const result: CollectionRow[] = []
 		const seen = new Set<string>()
 
@@ -209,6 +210,20 @@ export function YouTubeCollectionView({
 
 		return result
 	}, [collection.kind, feed.data, items])
+
+	const enrichedTracks = useEnrichYouTubeTrackTags(
+		collectionRows.flatMap((row) => (row.kind === 'track' ? [row.track] : [])),
+	)
+
+	const trackMap = new Map(
+		enrichedTracks.map((track) => [track.uniqueKey, track]),
+	)
+
+	const rows = collectionRows.map((row) =>
+		row.kind === 'track'
+			? { ...row, track: trackMap.get(row.track.uniqueKey) ?? row.track }
+			: row,
+	)
 
 	const actions = useUnifiedTrackActions({
 		onAddToYouTubePlaylist: (track) => {

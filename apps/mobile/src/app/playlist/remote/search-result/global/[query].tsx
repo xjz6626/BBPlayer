@@ -23,6 +23,7 @@ import {
 	type UnifiedMusicTrack,
 } from '@/features/vv/types'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { useEnrichYouTubeTrackTags } from '@/features/vv/youtubeTagEnrichment'
 import { youtubeItemKey } from '@/features/youtube/parsers'
 import { useYouTubeMusicSearch } from '@/features/youtube/search'
 import { YouTubeCollectionShelf } from '@/features/youtube/YouTubeCollectionShelf'
@@ -130,6 +131,8 @@ function SearchResultsContent({ query }: { query: string }) {
 			),
 		[youtubeItems],
 	)
+
+	useEnrichYouTubeTrackTags(showYouTube ? youtubeTracks : [])
 
 	const collections = youtubeItems.flatMap((item) =>
 		item.kind !== 'song' ? [item] : [],
@@ -337,6 +340,12 @@ function SearchResultsContent({ query }: { query: string }) {
 							</Button>
 						)}
 						{isPending && tracks.length > 0 && <ActivityIndicator />}
+						<Text
+							variant='titleMedium'
+							style={styles.trackHeading}
+						>
+							{source === 'bilibili' ? '相关视频' : '相关歌曲 / 视频'}
+						</Text>
 					</View>
 				}
 				ListEmptyComponent={
@@ -374,6 +383,12 @@ const styles = StyleSheet.create({
 		width: '100%',
 		maxWidth: MAX_WIDTH.content,
 		alignSelf: 'center',
+	},
+	trackHeading: {
+		paddingHorizontal: 16,
+		paddingTop: 16,
+		paddingBottom: 8,
+		fontWeight: 'bold',
 	},
 	message: { padding: 32, textAlign: 'center' },
 })

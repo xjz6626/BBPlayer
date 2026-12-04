@@ -49,8 +49,25 @@ export function UnifiedFollowingSelector({
 							<Avatar.Icon
 								size={42}
 								icon='apps'
+								style={{
+									backgroundColor: !selectedKey
+										? colors.primary
+										: colors.surfaceVariant,
+								}}
+								color={
+									!selectedKey ? colors.onPrimary : colors.onSurfaceVariant
+								}
 							/>
-							<Text variant='labelSmall'>全部</Text>
+							<Text
+								variant='labelSmall'
+								style={{
+									color: !selectedKey
+										? colors.onPrimaryContainer
+										: colors.onSurface,
+								}}
+							>
+								全部
+							</Text>
 						</View>
 					</TouchableRipple>
 				}
@@ -82,35 +99,18 @@ export function UnifiedFollowingSelector({
 											label={item.name.slice(0, 1)}
 										/>
 									)}
-									<View
-										style={[
-											styles.platform,
-											{
-												backgroundColor: bilibili
-													? colors.secondaryContainer
-													: colors.tertiaryContainer,
-												borderColor: colors.surface,
-											},
-										]}
-									>
-										<Text
-											style={[
-												styles.platformText,
-												{
-													color: bilibili
-														? colors.onSecondaryContainer
-														: colors.onTertiaryContainer,
-												},
-											]}
-										>
-											{bilibili ? 'B' : 'Y'}
-										</Text>
-									</View>
 								</View>
 								<Text
 									variant='labelSmall'
 									numberOfLines={1}
-									style={styles.name}
+									style={[
+										styles.name,
+										{
+											color: selected
+												? colors.onPrimaryContainer
+												: colors.onSurface,
+										},
+									]}
 								>
 									{item.name}
 								</Text>
@@ -141,17 +141,5 @@ const styles = StyleSheet.create({
 	button: { width: 68, borderRadius: 12, overflow: 'hidden' },
 	person: { paddingVertical: 4, alignItems: 'center', gap: 5 },
 	name: { width: 62, textAlign: 'center' },
-	platform: {
-		position: 'absolute',
-		right: -4,
-		bottom: -3,
-		width: 20,
-		height: 20,
-		borderRadius: 10,
-		borderWidth: 2,
-		alignItems: 'center',
-		justifyContent: 'center',
-	},
-	platformText: { fontSize: 10, fontWeight: '700', lineHeight: 14 },
 	loading: { width: 48, alignSelf: 'center' },
 })

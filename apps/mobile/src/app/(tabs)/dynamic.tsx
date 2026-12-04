@@ -2,14 +2,7 @@ import { LegendList } from '@legendapp/list/react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useState } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
-import {
-	Banner,
-	Button,
-	Chip,
-	SegmentedButtons,
-	Text,
-	useTheme,
-} from 'react-native-paper'
+import { Button, SegmentedButtons, Text, useTheme } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -21,13 +14,18 @@ import ThemedRefreshControl, {
 } from '@/components/theme/ThemedRefreshControl'
 import { UnifiedDynamicCard } from '@/features/vv/components/UnifiedDynamicCard'
 import { UnifiedFollowingSelector } from '@/features/vv/components/UnifiedFollowingSelector'
+import { VVFilterChip } from '@/features/vv/components/VVFilterChip'
 import {
 	useVVUnifiedDynamicFeed,
 	type DynamicSourceTab,
 	type UnifiedFollowedCreator,
 } from '@/features/vv/dynamicFeed'
+import { resolveInitialDynamicSource } from '@/features/vv/dynamicFeedLogic'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
-import { YouTubeAccountDialog } from '@/features/youtube/YouTubeAccountDialog'
+import {
+	useYouTubeAccount,
+	YouTubeAccountDialog,
+} from '@/features/youtube/YouTubeAccountDialog'
 import { dismissBilibiliDynamicFeedUpdate } from '@/hooks/queries/bilibili/dynamic'
 import useAppStore from '@/hooks/stores/useAppStore'
 import useActiveSkin from '@/hooks/theme/useActiveSkin'
@@ -37,7 +35,17 @@ function DynamicFeedPage() {
 	const insets = useSafeAreaInsets()
 	const { colors } = useTheme()
 	const skin = useActiveSkin()
-	const [source, setSource] = useState<DynamicSourceTab>('all')
+	const [manualSource, setManualSource] = useState<DynamicSourceTab>()
+	const hasBilibili = useAppStore((state) => state.hasBilibiliCookie())
+	const { data: account } = useYouTubeAccount()
+
+	const source =
+		manualSource ??
+		resolveInitialDynamicSource(
+			{ bilibili: hasBilibili, youtube: !!account },
+			Platform.OS === 'android',
+		)
+
 	const [creator, setCreator] = useState<UnifiedFollowedCreator>()
 
 	const filterNoise = useAppStore(
@@ -47,18 +55,11 @@ function DynamicFeedPage() {
 	const setSettings = useAppStore((state) => state.setSettings)
 	const [refreshing, setRefreshing] = useState(false)
 	const [accountVisible, setAccountVisible] = useState(false)
-	const [dismissedAccount, setDismissedAccount] = useState<DynamicSourceTab>()
 	const feed = useVVUnifiedDynamicFeed(source, creator, filterNoise)
 	const actions = useUnifiedTrackActions()
 	const android = Platform.OS === 'android'
 
 	const requiresLogin = feed.requiresLogin
-
-	const missingAccount = !feed.hasBilibili
-		? 'bilibili'
-		: !feed.hasYouTube
-			? 'youtube'
-			: undefined
 
 	const connectBilibili = () =>
 		router.push('/settings/bilibili-account/qrcode-login')
@@ -80,8 +81,8 @@ function DynamicFeedPage() {
 	}
 
 	const selectSource = (value: string) => {
-		if (value !== 'all' && value !== 'bilibili' && value !== 'youtube') return
-		setSource(value)
+		if (value !== 'bilibili' && value !== 'youtube') return
+		setManualSource(value)
 		setCreator(undefined)
 	}
 
@@ -97,7 +98,7 @@ function DynamicFeedPage() {
 						关注动态
 					</Text>
 					<View style={styles.tools}>
-						<Chip
+						<VVFilterChip
 							compact
 							selected={filterNoise}
 							icon={filterNoise ? 'filter-check' : 'filter-outline'}
@@ -109,7 +110,7 @@ function DynamicFeedPage() {
 							testID='dynamic-filter-noise'
 						>
 							过滤杂项
-						</Chip>
+						</VVFilterChip>
 						<IconButton
 							icon='refresh'
 							accessibilityLabel='刷新动态'
@@ -124,7 +125,6 @@ function DynamicFeedPage() {
 						value={source}
 						onValueChange={selectSource}
 						buttons={[
-							{ value: 'all', label: '全部', testID: 'dynamic-source-all' },
 							{
 								value: 'bilibili',
 								label: 'Bilibili',
@@ -132,7 +132,7 @@ function DynamicFeedPage() {
 							},
 							{
 								value: 'youtube',
-								label: 'YouTube Music',
+								label: 'YT Music',
 								testID: 'dynamic-source-youtube',
 							},
 						]}
@@ -150,9 +150,7 @@ function DynamicFeedPage() {
 						>
 							{source === 'youtube'
 								? '连接 YouTube Music，追更关注歌手的新作'
-								: source === 'bilibili' || !android
-									? '登录 B 站账号，查看关注动态'
-									: '连接音乐账号，开始追更喜欢的音乐人'}
+								: '登录 B 站账号，查看关注动态'}
 						</Text>
 						{source !== 'youtube' ? (
 							<Button
@@ -207,32 +205,7 @@ function DynamicFeedPage() {
 							ListHeaderComponent={
 								<>
 									<ThemedRefreshIndicator refreshing={refreshing} />
-									<Banner
-										visible={
-											android &&
-											source === 'all' &&
-											!!missingAccount &&
-											dismissedAccount !== missingAccount &&
-											!feed.accountPending
-										}
-										actions={[
-											{
-												label: '连接',
-												onPress: () =>
-													missingAccount === 'bilibili'
-														? connectBilibili()
-														: setAccountVisible(true),
-											},
-											{
-												label: '暂不',
-												onPress: () => setDismissedAccount(missingAccount),
-											},
-										]}
-									>
-										{missingAccount === 'bilibili'
-											? '登录 Bilibili，一起查看关注 UP 主的新作'
-											: '连接 YouTube Music，把关注歌手的新发行也放进动态'}
-									</Banner>
+
 									{feed.errors.length > 0 ? (
 										<View style={styles.notice}>
 											<Text style={{ color: colors.onSurfaceVariant }}>

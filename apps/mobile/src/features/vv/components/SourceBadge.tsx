@@ -1,12 +1,14 @@
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
 import { Text, useTheme } from 'react-native-paper'
 
 import type { UnifiedMusicTrack } from '@/features/vv/types'
 
 export function SourceBadge({
 	source,
+	style,
 }: {
 	source: UnifiedMusicTrack['source']
+	style?: StyleProp<ViewStyle>
 }) {
 	const { colors } = useTheme()
 	const bilibili = source === 'bilibili'
@@ -20,6 +22,7 @@ export function SourceBadge({
 						? colors.secondaryContainer
 						: colors.tertiaryContainer,
 				},
+				style,
 			]}
 		>
 			<Text

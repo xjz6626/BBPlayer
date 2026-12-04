@@ -4,6 +4,7 @@ import { Platform } from 'react-native'
 import { Divider, List } from 'react-native-paper'
 
 import { formatAudioQualityLabel } from '@/constants/audioQuality'
+import { cleanVocaloidLyricKeyword } from '@/features/vv/lyricKeyword'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import usePreferredAudioQuality from '@/hooks/player/usePreferredAudioQuality'
 import { useModalStore } from '@/hooks/stores/useModalStore'
@@ -95,7 +96,10 @@ export function MusicFunctionalMenu({
 						if (!currentTrack) return
 						openModal('ManualSearchLyrics', {
 							uniqueKey: currentTrack.uniqueKey,
-							initialQuery: currentTrack.title,
+							initialQuery: cleanVocaloidLyricKeyword(
+								currentTrack.title,
+								currentTrack.artist?.name,
+							),
 						})
 					})
 				}

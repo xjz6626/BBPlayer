@@ -58,7 +58,10 @@ export function toUnifiedBilibiliTrack(
 export function toUnifiedYouTubeTrack(
 	song: YouTubeSongItem,
 ): UnifiedMusicTrack {
-	const classification = classifyVocalContent(song)
+	const classification = classifyVocalContent({
+		...song,
+		keywords: [...(song.keywords ?? []), song.sourceTitle ?? ''],
+	})
 
 	const channelId =
 		extractYouTubeChannelId(song.artistChannelId) ??

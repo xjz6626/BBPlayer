@@ -1,5 +1,6 @@
 package expo.modules.orpheus.youtube
 
+import androidx.media3.common.C
 import java.io.IOException
 import java.net.URI
 import java.util.Base64
@@ -7,6 +8,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -46,27 +50,72 @@ private data class MusicContinuation(
     val body: String?,
 )
 
-data class YouTubeAudio(val url: String, val streamId: String, val codecs: String?, val bandwidth: Long)
+data class YouTubeAudio(
+    val url: String,
+    val streamId: String,
+    val codecs: String?,
+    val bandwidth: Long,
+    val contentLength: Long = resolveContentLength(url),
+    val headers: Map<String, String> = resolvePlaybackHeaders(url),
+)
+
+internal const val YOUTUBE_WEB_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
+
+/** Use the extractor's length when available; signed URLs commonly carry the same value as clen. */
+internal fun resolveContentLength(streamUrl: String, extractedLength: Long? = null): Long =
+    extractedLength?.takeIf { it > 0 }
+        ?: streamUrl.toHttpUrlOrNull()?.queryParameter("clen")?.toLongOrNull()?.takeIf { it > 0 }
+        ?: C.LENGTH_UNSET.toLong()
+
+/** Playback must use the same client family as the signed URL, including its browser headers. */
+fun resolvePlaybackHeaders(streamUrl: String, extractedUserAgent: String? = null): Map<String, String> {
+    val client = streamUrl.toHttpUrlOrNull()?.queryParameter("c").orEmpty().uppercase(java.util.Locale.ROOT)
+    val mobile = client.startsWith("ANDROID") || client.startsWith("IOS")
+    val fallback = when {
+        client.startsWith("ANDROID_VR") ->
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1)"
+        client.startsWith("ANDROID") ->
+            "com.google.android.youtube/19.44.38 (Linux; U; Android 14; en_US; Pixel 8 Build/AP2A.240905.003) gzip"
+        client.startsWith("IOS") ->
+            "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)"
+        else -> YOUTUBE_WEB_USER_AGENT
+    }
+    return buildMap {
+        put("User-Agent", extractedUserAgent?.takeIf { it.isNotBlank() && it != "Mozilla/5.0" } ?: fallback)
+        if (!mobile) {
+            put("Origin", "https://www.youtube.com")
+            put("Referer", "https://www.youtube.com/")
+        }
+    }
+}
+
+/** Replace client headers case-insensitively, including browser headers absent on mobile clients. */
+internal fun mergePlaybackHeaders(existing: Map<String, String>, playback: Map<String, String>) =
+    existing.filterKeys {
+        !it.equals("User-Agent", true) && !it.equals("Origin", true) && !it.equals("Referer", true)
+    } + playback
 
 /** Public music search and expiring audio URLs; no account cookies are shared with Bilibili. */
 object YouTubeRepository {
     private val json = Json { ignoreUnknownKeys = true }
     private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
     private val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
-    private data class CachedAudio(val audio: YouTubeAudio, val expiresAt: Long)
-    private val audioCache = object : LinkedHashMap<String, CachedAudio>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedAudio>?) = size > 32
-    }
+    private val audioCache = YouTubeAudioCache(::extractAudio)
+    // Extraction is synchronous. Scope observations to this extraction so concurrent clients/videos
+    // cannot lend each other an unrelated User-Agent.
+    private val extractionUserAgents = ThreadLocal<MutableMap<String, String>>()
 
     private val initialized by lazy {
         NewPipe.init(object : Downloader() {
             override fun execute(request: Request): Response {
                 val builder = okhttp3.Request.Builder().url(request.url())
-                    .header("User-Agent", "Mozilla/5.0")
+                    .header("User-Agent", YOUTUBE_WEB_USER_AGENT)
                 request.headers().forEach { (name, values) ->
                     builder.removeHeader(name)
                     values.forEach { builder.addHeader(name, it) }
                 }
+                captureUserAgent(request)
                 val body = request.dataToSend()?.toRequestBody()
                     ?: if (request.httpMethod() in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody() else null
                 builder.method(request.httpMethod(), body)
@@ -102,7 +151,7 @@ object YouTubeRepository {
             val id = ServiceList.YouTube.streamLHFactory.getId(item.url)
             if (!videoIdPattern.matches(id) || item.duration <= 0) null
             else YouTubeSong(id, item.name, item.uploaderName.orEmpty(), item.uploaderUrl.orEmpty(),
-                item.thumbnails.maxByOrNull { it.height }?.url, item.duration)
+                YouTubeImageUrl.resolve(item.thumbnails.maxByOrNull { it.height }?.url), item.duration)
         }.distinctBy { it.videoId }
         val next = page.nextPage?.takeIf { Page.isValid(it) }?.let {
             json.encodeToString(MusicContinuation(keyword, it.url, it.id, it.ids, it.cookies,
@@ -113,20 +162,48 @@ object YouTubeRepository {
 
     fun resolveAudio(videoId: String): YouTubeAudio {
         require(videoIdPattern.matches(videoId)) { "无效的 YouTube 歌曲 ID" }
-        val now = System.currentTimeMillis()
-        synchronized(audioCache) { audioCache[videoId]?.takeIf { it.expiresAt > now }?.let { return it.audio } }
+        return audioCache.resolve(videoId)
+    }
+
+    fun invalidateAudio(videoId: String) = audioCache.invalidate(videoId)
+
+    fun prefetchAudio(videoId: String) {
+        if (videoIdPattern.matches(videoId)) audioCache.prefetch(videoId)
+    }
+
+    private fun captureUserAgent(request: Request) {
+        val agents = extractionUserAgents.get() ?: return
+        val url = request.url().toHttpUrlOrNull() ?: return
+        if (url.host != "youtube.com" && !url.host.endsWith(".youtube.com") &&
+            url.host != "googlevideo.com" && !url.host.endsWith(".googlevideo.com")) return
+        val agent = request.headers().entries.firstOrNull { it.key.equals("User-Agent", true) }
+            ?.value?.firstOrNull()?.takeIf { it.isNotBlank() && it != "Mozilla/5.0" } ?: return
+        val client = url.queryParameter("c") ?: runCatching {
+            request.dataToSend()?.toString(Charsets.UTF_8)?.let { body ->
+                json.parseToJsonElement(body).jsonObject["context"]?.jsonObject
+                    ?.get("client")?.jsonObject?.get("clientName")?.jsonPrimitive?.content
+            }
+        }.getOrNull()
+        if (client != null) agents[client.uppercase(java.util.Locale.ROOT)] = agent
+    }
+
+    private fun extractAudio(videoId: String): YouTubeAudio {
         check(initialized)
-        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+        val agents = mutableMapOf<String, String>()
+        extractionUserAgents.set(agents)
+        val info = try {
+            StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+        } finally {
+            extractionUserAgents.remove()
+        }
         val streams = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
         val stream = streams.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
             .ifEmpty { streams }
             .maxByOrNull { it.averageBitrate } ?: throw IOException("这首歌曲暂无可播放的音轨")
-        val audio = YouTubeAudio(stream.content, "${stream.id}:${stream.audioTrackId.orEmpty()}",
-            stream.codec ?: stream.format?.name, stream.averageBitrate.toLong() * 1000)
-        // Signed URLs expire. Keep at most ten minutes and leave a margin before their expiry.
-        val expiry = URI(audio.url).rawQuery?.split('&')?.firstOrNull { it.startsWith("expire=") }
-            ?.substringAfter('=')?.toLongOrNull()?.times(1000)?.minus(60_000) ?: Long.MAX_VALUE
-        synchronized(audioCache) { audioCache[videoId] = CachedAudio(audio, minOf(now + 600_000, expiry)) }
-        return audio
+        val streamClient = stream.content.toHttpUrlOrNull()?.queryParameter("c")?.uppercase(java.util.Locale.ROOT)
+        return YouTubeAudio(stream.content, "${stream.id}:${stream.audioTrackId.orEmpty()}",
+            stream.codec ?: stream.format?.name, stream.averageBitrate.toLong() * 1000,
+            resolveContentLength(stream.content, stream.itagItem?.contentLength),
+            resolvePlaybackHeaders(stream.content, agents[streamClient]))
     }
 }

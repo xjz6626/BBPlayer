@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { useEffect, useState } from 'react'
 import { Platform, ScrollView, StyleSheet, View } from 'react-native'
-import { Button, Chip, Text, TouchableRipple } from 'react-native-paper'
+import { Button, Text, TouchableRipple } from 'react-native-paper'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import ActivityIndicator from '@/components/common/ActivityIndicator'
@@ -9,8 +9,10 @@ import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
 import ThemedRefreshControl from '@/components/theme/ThemedRefreshControl'
 import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
 import { UnifiedTrackRow } from '@/features/vv/components/UnifiedTrackRow'
+import { VVFilterChip } from '@/features/vv/components/VVFilterChip'
 import { toUnifiedYouTubeTrack } from '@/features/vv/types'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { useEnrichYouTubeTrackTags } from '@/features/vv/youtubeTagEnrichment'
 import { AddSongToYouTubePlaylistModal } from '@/features/youtube/AddSongToYouTubePlaylistModal'
 import {
 	browseYouTubeMusic,
@@ -18,6 +20,7 @@ import {
 	saveYouTubeCollection,
 	youtubeCloudKey,
 } from '@/features/youtube/api'
+import { CreateYouTubePlaylistDialog } from '@/features/youtube/CreateYouTubePlaylistDialog'
 import {
 	isSubscribedMusicUpload,
 	youtubeItemKey,
@@ -79,6 +82,8 @@ export function YouTubeLibraryView({
 	const [library, setLibrary] = useState('VLLM')
 	const [accountVisible, setAccountVisible] = useState(false)
 	const [expanded, setExpanded] = useState(false)
+	const [createVisible, setCreateVisible] = useState(false)
+	const [manualRefreshing, setManualRefreshing] = useState(false)
 	const [pendingSong, setPendingSong] = useState<YouTubeSongItem | null>(null)
 
 	const browseId =
@@ -197,13 +202,31 @@ export function YouTubeLibraryView({
 		)
 	})
 
+	const enrichedTracks = useEnrichYouTubeTrackTags(
+		items.flatMap((item) =>
+			item.kind === 'song'
+				? [
+						toUnifiedYouTubeTrack(
+							browseId === 'VLLM' ? { ...item, likeStatus: 'LIKE' } : item,
+						),
+					]
+				: [],
+		),
+	)
+
+	const trackMap = new Map(
+		enrichedTracks.map((track) => [track.uniqueKey, track]),
+	)
+
 	const visibleItems = preview && !expanded ? items.slice(0, preview) : items
 
 	const renderItem = (item: YouTubeItem) => {
 		if (item.kind === 'song') {
-			const track = toUnifiedYouTubeTrack(
-				browseId === 'VLLM' ? { ...item, likeStatus: 'LIKE' } : item,
-			)
+			const track =
+				trackMap.get(`youtube::${item.videoId}`) ??
+				toUnifiedYouTubeTrack(
+					browseId === 'VLLM' ? { ...item, likeStatus: 'LIKE' } : item,
+				)
 
 			return (
 				<UnifiedTrackRow
@@ -303,6 +326,17 @@ export function YouTubeLibraryView({
 		void feed.refetch()
 	}
 
+	const refresh = async () => {
+		setManualRefreshing(true)
+
+		try {
+			if (mode === 'subscriptions') await artists.refetch()
+			await feed.refetch()
+		} finally {
+			setManualRefreshing(false)
+		}
+	}
+
 	const empty =
 		feed.isPending && !failed ? (
 			<ActivityIndicator style={styles.message} />
@@ -328,17 +362,31 @@ export function YouTubeLibraryView({
 					contentContainerStyle={styles.chips}
 				>
 					{LIBRARY.map((tab) => (
-						<Chip
+						<VVFilterChip
 							compact
 							key={tab.id}
 							selected={library === tab.id}
 							onPress={() => setLibrary(tab.id)}
 						>
 							{tab.label}
-						</Chip>
+						</VVFilterChip>
 					))}
 				</ScrollView>
 			)}
+			{mode === 'favorites' &&
+				!!account &&
+				library === 'FEmusic_liked_playlists' && (
+					<View style={styles.heading}>
+						<Text variant='titleSmall'>{items.length} 个歌单</Text>
+						<Button
+							icon='plus'
+							testID='youtube-library-create-playlist'
+							onPress={() => setCreateVisible(true)}
+						>
+							新建歌单
+						</Button>
+					</View>
+				)}
 			{needsAccount && !account && !accountQuery.isPending ? (
 				<View style={styles.message}>
 					<Text>连接 YouTube Music 后查看你的音乐库与关注歌手</Text>
@@ -369,7 +417,7 @@ export function YouTubeLibraryView({
 							data={visibleItems}
 							keyExtractor={youtubeItemKey}
 							renderItem={({ item }) => renderItem(item)}
-							extraData={{ actions, browseId }}
+							extraData={{ actions, browseId, trackMap }}
 							estimatedItemSize={92}
 							recycleItems
 							contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
@@ -377,8 +425,8 @@ export function YouTubeLibraryView({
 							ListFooterComponent={footer}
 							refreshControl={
 								<ThemedRefreshControl
-									refreshing={feed.isRefetching}
-									onRefresh={retry}
+									refreshing={manualRefreshing}
+									onRefresh={refresh}
 								/>
 							}
 							onEndReached={() => {
@@ -394,6 +442,11 @@ export function YouTubeLibraryView({
 					)}
 				</>
 			)}
+			<CreateYouTubePlaylistDialog
+				key={account?.revision ?? 'guest'}
+				visible={createVisible && !!account}
+				onDismiss={() => setCreateVisible(false)}
+			/>
 			<AddSongToYouTubePlaylistModal
 				key={account?.revision ?? 'guest'}
 				song={pendingSong}

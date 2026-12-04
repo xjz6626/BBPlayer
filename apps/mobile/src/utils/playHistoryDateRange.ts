@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 
-export const PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON = 0 as const
+export const PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON = 1 as const
 
 export type PlayHistoryTimestampRange = {
 	startTimeMs: number
@@ -38,7 +38,7 @@ export const getPlayHistoryHeatmapRange = (
 	const oneYearAgo = today.subtract(1, 'year')
 
 	const startDate = oneYearAgo.subtract(
-		oneYearAgo.day() - PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON,
+		(oneYearAgo.day() - PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON + 7) % 7,
 		'day',
 	)
 

@@ -35,7 +35,7 @@ import type {
 	SelectionState,
 } from '@/types/legendlist'
 import * as Haptics from '@/utils/haptics'
-import { resolveTrackCover } from '@/utils/imageUrl'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 import type { TrackMenuItem } from './LocalPlaylistItem'
 import { TrackListItem } from './LocalPlaylistItem'

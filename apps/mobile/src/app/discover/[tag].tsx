@@ -1,10 +1,11 @@
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
-import { Appbar, Button, Chip, Text, useTheme } from 'react-native-paper'
+import { Appbar, Button, Text, useTheme } from 'react-native-paper'
 
 import { getVVDiscoverTag } from '@/features/vv/catalog'
 import { UnifiedFeedList } from '@/features/vv/components/UnifiedFeedList'
+import { VVFilterChip } from '@/features/vv/components/VVFilterChip'
 import { YouTubeDiscoverShelves } from '@/features/vv/components/YouTubeDiscoverShelves'
 import { useVVTagDiscover, type DiscoverOrder } from '@/features/vv/discover'
 import type { MusicSourceFilter } from '@/features/vv/types'
@@ -34,6 +35,17 @@ export default function TagDiscoverPage() {
 	const [sourceFilter, setSourceFilter] = useState<MusicSourceFilter>('all')
 	const feed = useVVTagDiscover(tag, order, sourceFilter)
 	const playback = useVVPlayback()
+	const [manualRefreshing, setManualRefreshing] = useState(false)
+
+	const refresh = async () => {
+		setManualRefreshing(true)
+
+		try {
+			await feed.refetch()
+		} finally {
+			setManualRefreshing(false)
+		}
+	}
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -48,9 +60,9 @@ export default function TagDiscoverPage() {
 						tracks={feed.tracks}
 						isPending={feed.isPending}
 						isError={feed.isError}
-						refreshing={feed.isRefetching}
+						refreshing={manualRefreshing}
 						refetch={() => {
-							void feed.refetch()
+							void refresh()
 						}}
 						hasNextPage={feed.hasNextPage}
 						isFetchingNextPage={feed.isFetchingNextPage}
@@ -106,13 +118,13 @@ export default function TagDiscoverPage() {
 									contentContainerStyle={styles.chips}
 								>
 									{ORDERS.map((entry) => (
-										<Chip
+										<VVFilterChip
 											key={entry.value}
 											selected={order === entry.value}
 											onPress={() => setOrder(entry.value)}
 										>
 											{entry.label}
-										</Chip>
+										</VVFilterChip>
 									))}
 								</ScrollView>
 								<ScrollView
@@ -121,13 +133,13 @@ export default function TagDiscoverPage() {
 									contentContainerStyle={styles.chips}
 								>
 									{SOURCES.map((entry) => (
-										<Chip
+										<VVFilterChip
 											key={entry.value}
 											selected={sourceFilter === entry.value}
 											onPress={() => setSourceFilter(entry.value)}
 										>
 											{entry.label}
-										</Chip>
+										</VVFilterChip>
 									))}
 								</ScrollView>
 								{sourceFilter !== 'bilibili' &&

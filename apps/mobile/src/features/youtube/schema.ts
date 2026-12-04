@@ -1,15 +1,29 @@
-import { type } from 'arktype'
+type YouTubeJsonValue =
+	| string
+	| number
+	| boolean
+	| null
+	| YouTubeResponse
+	| YouTubeJsonValue[]
 
-/** The external renderer tree is JSON; individual content renderers are decoded separately. */
-export const youtubeResponseSchema = type({
-	'[string]': 'object.json | string | number | boolean | null',
-})
-
-export const youtubeTextSchema = type('string')
-
-export type YouTubeResponse = typeof youtubeResponseSchema.infer
+/** JSON.parse establishes the JSON tree; renderers are decoded as they are visited. */
+export type YouTubeResponse = { [key: string]: YouTubeJsonValue }
 
 export type YouTubeValue = YouTubeResponse[string] | undefined
+
+export function isYouTubeResponse(value: unknown): value is YouTubeResponse {
+	// eslint-disable-next-line anti-slop/no-runtime-typeof -- Only inspect the root; recursively validating renderer subtrees blocks the JS thread.
+	return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function parseYouTubeResponse(json: string): YouTubeResponse {
+	const value: unknown = JSON.parse(json)
+
+	if (!isYouTubeResponse(value))
+		throw new TypeError('YouTube Music 响应必须为 JSON 对象')
+
+	return value
+}
 
 export interface YouTubeRequest {
 	browseId?: string
@@ -22,5 +36,13 @@ export interface YouTubeRequest {
 	target?: { videoId?: string; playlistId?: string }
 	channelIds?: string[]
 	playlistId?: string
-	actions?: { action: 'ACTION_ADD_VIDEO'; addedVideoId: string }[]
+	title?: string
+	description?: string
+	privacyStatus?: 'PRIVATE' | 'UNLISTED' | 'PUBLIC'
+	videoIds?: string[]
+	actions?: {
+		action: 'ACTION_ADD_VIDEO'
+		addedVideoId: string
+		dedupeOption?: 'DEDUPE_OPTION_CHECK' | 'DEDUPE_OPTION_SKIP'
+	}[]
 }

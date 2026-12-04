@@ -180,7 +180,9 @@ export const useAddToDefaultFavorite = () => {
  * 将多个视频添加到登录用户的默认收藏夹。
  * 重复或已在收藏夹中的视频会被跳过。
  */
-export const useBatchAddToDefaultFavorite = () => {
+export const useBatchAddToDefaultFavorite = ({
+	silent = false,
+}: { silent?: boolean } = {}) => {
 	const queryClient = useQueryClient()
 
 	return useTracedMutation({
@@ -237,6 +239,14 @@ export const useBatchAddToDefaultFavorite = () => {
 			successCount,
 			failedCount,
 		}) => {
+			if (silent) {
+				await queryClient.invalidateQueries({
+					queryKey: favoriteListQueryKeys.all,
+				})
+
+				return
+			}
+
 			if (failedCount > 0) {
 				toast.info('批量收藏完成，但有部分视频失败', {
 					description: `成功 ${successCount} 个，失败 ${failedCount} 个`,
@@ -257,6 +267,7 @@ export const useBatchAddToDefaultFavorite = () => {
 			})
 		},
 		onError: (error) => {
+			if (silent) return
 			toastAndLogError('批量收藏失败', error, 'Mutation.Bilibili.Favorite')
 		},
 	})

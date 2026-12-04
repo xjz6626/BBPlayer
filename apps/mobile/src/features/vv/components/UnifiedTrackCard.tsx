@@ -1,10 +1,11 @@
 import { memo } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { Surface, Text, TouchableRipple, useTheme } from 'react-native-paper'
 
 import CoverWithPlaceHolder from '@/components/common/CoverWithPlaceHolder'
 import type { TrackMenuItem } from '@/features/playlist/remote/components/PlaylistItem'
 import { TrackMenuButton } from '@/features/playlist/remote/components/TrackMenuButton'
+import { SingerTagBadges } from '@/features/vv/components/SingerTagBadges'
 import { SourceBadge } from '@/features/vv/components/SourceBadge'
 import type { UnifiedMusicTrack } from '@/features/vv/types'
 import { useIsCurrentTrack } from '@/hooks/player/useIsCurrentTrack'
@@ -24,7 +25,8 @@ export const UnifiedTrackCard = memo(function UnifiedTrackCard({
 	menuItems = EMPTY_MENU_ITEMS,
 	size = 160,
 }: UnifiedTrackCardProps) {
-	const { colors } = useTheme()
+	const { colors, fonts } = useTheme()
+	const { fontScale } = useWindowDimensions()
 	const current = useIsCurrentTrack(item.uniqueKey)
 
 	return (
@@ -58,7 +60,10 @@ export const UnifiedTrackCard = memo(function UnifiedTrackCard({
 						<Text
 							variant='titleSmall'
 							numberOfLines={2}
-							style={{ color: current ? colors.primary : colors.onSurface }}
+							style={{
+								color: current ? colors.primary : colors.onSurface,
+								minHeight: fonts.titleSmall.lineHeight * fontScale * 2,
+							}}
 						>
 							{item.title}
 						</Text>
@@ -69,19 +74,31 @@ export const UnifiedTrackCard = memo(function UnifiedTrackCard({
 						>
 							{item.artistName}
 						</Text>
-						{item.badges.length > 0 && (
-							<Text
-								variant='labelSmall'
-								numberOfLines={1}
-							>
-								{item.badges.join(' · ')}
-							</Text>
-						)}
+						<Text
+							variant='labelSmall'
+							numberOfLines={1}
+							style={{ minHeight: fonts.labelSmall.lineHeight * fontScale }}
+						>
+							{item.badges.join(' · ')}
+						</Text>
 					</View>
 				</View>
 			</TouchableRipple>
 			<View style={styles.footer}>
-				<SourceBadge source={item.source} />
+				<View style={styles.sourceTags}>
+					<SourceBadge source={item.source} />
+					{item.source === 'youtube' && (
+						<SingerTagBadges
+							eager='visible'
+							videoId={item.youtubeSong?.videoId}
+							song={item.youtubeSong}
+							title={item.title}
+							artistName={item.artistName}
+							maxTags={1}
+							singleLine
+						/>
+					)}
+				</View>
 				{menuItems.length > 0 && (
 					<TrackMenuButton
 						menuItems={menuItems}
@@ -95,6 +112,13 @@ export const UnifiedTrackCard = memo(function UnifiedTrackCard({
 
 const styles = StyleSheet.create({
 	card: { borderRadius: 16, overflow: 'hidden' },
+	sourceTags: {
+		flexDirection: 'row',
+		flexWrap: 'nowrap',
+		alignItems: 'center',
+		gap: 4,
+		flex: 1,
+	},
 	details: { padding: 10, gap: 4 },
 	footer: {
 		paddingLeft: 10,

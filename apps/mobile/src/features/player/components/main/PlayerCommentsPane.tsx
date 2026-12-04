@@ -16,6 +16,10 @@ import {
 	CommentsList,
 	CommentRepliesList,
 } from '@/features/comments/components/CommentsList'
+import {
+	YouTubeCommentsList,
+	YouTubeCommentRepliesList,
+} from '@/features/comments/components/YouTubeCommentsList'
 import { usePlayerCommentsPaneStore } from '@/hooks/stores/usePlayerCommentsPaneStore'
 import { ProjectScope } from '@/types/core/scope'
 
@@ -27,23 +31,43 @@ const closeReply = () => usePlayerCommentsPaneStore.getState().closeReply()
  * 开关状态放在独立的 store 中，展开 / 收起只会重渲染面板和入口按钮，
  * 不会牵动整个播放器页面。
  */
-export function PlayerCommentsPane({ bvid }: { bvid: string | undefined }) {
+export function PlayerCommentsPane({
+	bvid,
+	youtubeVideoId,
+}: {
+	bvid: string | undefined
+	youtubeVideoId: string | undefined
+}) {
 	const { colors } = useTheme()
 	const insets = useSafeAreaInsets()
-	const isOpen = usePlayerCommentsPaneStore((state) => state.isOpen && !!bvid)
+
+	const isOpen = usePlayerCommentsPaneStore(
+		(state) => state.isOpen && !!(bvid || youtubeVideoId),
+	)
+
 	const replyId = usePlayerCommentsPaneStore((state) => state.replyId)
+	const youtubeReply = usePlayerCommentsPaneStore((state) => state.youtubeReply)
+	const hasReply = replyId !== null || youtubeReply !== null
 
 	// 首次展开时才挂载评论列表，收起后保留，再次展开不必重新加载。
-	const [loadedBvid, setLoadedBvid] = useState<string | null>(null)
+	const [loadedTrack, setLoadedTrack] = useState<string | null>(null)
 
-	if (isOpen && bvid && loadedBvid !== bvid) setLoadedBvid(bvid)
+	const trackKey = bvid
+		? `bilibili::${bvid}`
+		: youtubeVideoId
+			? `youtube::${youtubeVideoId}`
+			: null
+
+	const loadedBvid = loadedTrack === trackKey ? bvid : undefined
+
+	if (isOpen && trackKey && loadedTrack !== trackKey) setLoadedTrack(trackKey)
 
 	// 评论跟随曲目：换歌或离开宽屏布局时收起面板。
 	useEffect(
 		() => () => {
-			usePlayerCommentsPaneStore.setState({ isOpen: false, replyId: null })
+			usePlayerCommentsPaneStore.getState().close()
 		},
-		[bvid],
+		[bvid, youtubeVideoId],
 	)
 
 	const progress = useSharedValue(0)
@@ -78,7 +102,7 @@ export function PlayerCommentsPane({ bvid }: { bvid: string | undefined }) {
 			collapsable={false}
 		>
 			<View style={styles.header}>
-				{replyId !== null && (
+				{hasReply && (
 					<IconButton
 						icon='arrow-left'
 						onPress={closeReply}
@@ -88,9 +112,9 @@ export function PlayerCommentsPane({ bvid }: { bvid: string | undefined }) {
 				)}
 				<Text
 					variant='titleMedium'
-					style={[styles.title, replyId === null && styles.titleInset]}
+					style={[styles.title, !hasReply && styles.titleInset]}
 				>
-					{replyId !== null ? '评论回复' : '评论'}
+					{hasReply ? '评论回复' : '评论'}
 				</Text>
 				<IconButton
 					icon='close'
@@ -101,6 +125,36 @@ export function PlayerCommentsPane({ bvid }: { bvid: string | undefined }) {
 			</View>
 			{/* 错误边界放在面板外壳里，出错卡片随面板一起收起，不占歌词区域。
 			    主列表和回复列表各用一个，回复出错后点返回仍能回到主列表 */}
+			{loadedTrack === trackKey && youtubeVideoId && (
+				<>
+					<View style={[styles.fill, hasReply && styles.hidden]}>
+						<SectionErrorBoundary
+							name='player.youtube_comments'
+							scope={ProjectScope.Player}
+							resetKeys={[youtubeVideoId]}
+							title='评论显示出错了'
+						>
+							<YouTubeCommentsList
+								videoId={youtubeVideoId}
+								onReplyPress={(item) =>
+									usePlayerCommentsPaneStore.getState().openYouTubeReply(item)
+								}
+							/>
+						</SectionErrorBoundary>
+					</View>
+					{youtubeReply && (
+						<SectionErrorBoundary
+							key={youtubeReply.continuation}
+							name='player.youtube_replies'
+							scope={ProjectScope.Player}
+							title='评论回复显示出错了'
+						>
+							<YouTubeCommentRepliesList {...youtubeReply} />
+						</SectionErrorBoundary>
+					)}
+				</>
+			)}
+
 			{loadedBvid && (
 				<>
 					<View style={[styles.fill, replyId !== null && styles.hidden]}>

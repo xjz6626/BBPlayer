@@ -10,6 +10,7 @@ import { UnifiedTrackRow } from '@/features/vv/components/UnifiedTrackRow'
 import { unifiedPlaylistPayloads } from '@/features/vv/playlistPayloads'
 import type { UnifiedMusicTrack } from '@/features/vv/types'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
+import { useEnrichYouTubeTrackTags } from '@/features/vv/youtubeTagEnrichment'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 
 export function UnifiedFeedList({
@@ -33,6 +34,7 @@ export function UnifiedFeedList({
 	isFetchingNextPage?: boolean
 	fetchNextPage?: () => void
 }) {
+	const enrichedTracks = useEnrichYouTubeTrackTags(tracks)
 	const actions = useUnifiedTrackActions()
 	const open = useModalStore((state) => state.open)
 	const [selected, setSelected] = useState(new Set<string>())
@@ -50,7 +52,7 @@ export function UnifiedFeedList({
 
 	return (
 		<LegendList
-			data={tracks}
+			data={enrichedTracks}
 			keyExtractor={(item) => item.uniqueKey}
 			extraData={{ selected, selectMode, actions }}
 			recycleItems

@@ -476,6 +476,10 @@ function RootLayout() {
 								options={{ headerShown: false }}
 							/>
 							<Stack.Screen
+								name='comments/youtube/[videoId]'
+								options={{ headerShown: false }}
+							/>
+							<Stack.Screen
 								name='comments/reply'
 								options={{ headerShown: false }}
 							/>

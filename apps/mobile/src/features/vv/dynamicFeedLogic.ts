@@ -24,7 +24,7 @@ import {
 import { formatRelativeTime } from '@/utils/time'
 
 export const TARGET_ITEMS_PER_PAGE = 10
-export const MAX_AUTO_FETCH_PAGES = 4
+export const MAX_AUTO_FETCH_PAGES = 2
 const HOUR = 60 * 60 * 1000
 
 export function resolveDynamicSources(
@@ -40,27 +40,16 @@ export function resolveDynamicSources(
 		creator &&
 		accounts[creator.source] &&
 		(creator.source !== 'youtube' || supportsYouTube) &&
-		(source === 'all' || source === creator.source)
+		source === creator.source
 			? creator
 			: undefined
 
 	return {
 		source,
 		selectedCreator,
-		bEnabled:
-			accounts.bilibili &&
-			source !== 'youtube' &&
-			selectedCreator?.source !== 'youtube',
-		yEnabled:
-			hasYouTube &&
-			source !== 'bilibili' &&
-			selectedCreator?.source !== 'bilibili',
-		requiresLogin:
-			source === 'all'
-				? !accounts.bilibili && !hasYouTube
-				: source === 'youtube'
-					? !hasYouTube
-					: !accounts.bilibili,
+		bEnabled: accounts.bilibili && source === 'bilibili',
+		yEnabled: hasYouTube && source === 'youtube',
+		requiresLogin: source === 'youtube' ? !hasYouTube : !accounts.bilibili,
 	}
 }
 
@@ -384,6 +373,40 @@ export async function fetchYouTubeDynamicPageWith(
 		}
 	}
 
+	if (cursor === null && entries.size < 4 && list.artists.length > 0) {
+		const artistFeeds = await Promise.allSettled(
+			list.artists.slice(0, 4).map(async (artist) => {
+				const page = await dependencies.browse(artist.browseId, null)
+				signal?.throwIfAborted()
+
+				return parseYouTubeArtistDynamicPage(
+					page,
+					{
+						key: `youtube::${artist.browseId}`,
+						source: 'youtube',
+						id: artist.browseId,
+						name: artist.title,
+						avatarUrl:
+							list.avatarByChannelId.get(artist.browseId) ?? artist.coverUrl,
+						youtubeBrowseId: artist.browseId,
+					},
+					filterNoise,
+					now,
+				)
+			}),
+		)
+
+		signal?.throwIfAborted()
+
+		for (const result of artistFeeds) {
+			if (result.status !== 'fulfilled') continue
+
+			for (const entry of result.value) {
+				if (!entries.has(entry.id)) entries.set(entry.id, entry)
+			}
+		}
+	}
+
 	return { ...feed.value, items: mergeDynamicFeeds([], [...entries.values()]) }
 }
 
@@ -463,4 +486,14 @@ export function interleaveFollowedCreators(
 	}
 
 	return [...result.values()]
+}
+
+/** Account discovery may finish after mount; a manual choice always wins. */
+export function resolveInitialDynamicSource(
+	accounts: { bilibili: boolean; youtube: boolean },
+	supportsYouTube: boolean,
+): DynamicSourceTab {
+	return supportsYouTube && accounts.youtube && !accounts.bilibili
+		? 'youtube'
+		: 'bilibili'
 }

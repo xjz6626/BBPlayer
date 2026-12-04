@@ -1,6 +1,6 @@
 import { ScrollView, StyleSheet, View } from 'react-native'
-import { Chip } from 'react-native-paper'
 
+import { VVFilterChip } from '@/features/vv/components/VVFilterChip'
 import type { MusicSourceFilter, VVScene } from '@/features/vv/types'
 
 const SCENES: { value: VVScene; label: string }[] = [
@@ -37,14 +37,14 @@ export function SceneFilterBar({
 				contentContainerStyle={styles.chips}
 			>
 				{SCENES.map((entry) => (
-					<Chip
+					<VVFilterChip
 						key={entry.value}
 						selected={scene === entry.value}
 						onPress={() => onSceneChange(entry.value)}
 						accessibilityLabel={`场景：${entry.label}`}
 					>
 						{entry.label}
-					</Chip>
+					</VVFilterChip>
 				))}
 			</ScrollView>
 			{onSourceFilterChange && (
@@ -54,7 +54,7 @@ export function SceneFilterBar({
 					contentContainerStyle={styles.chips}
 				>
 					{SOURCES.map((entry) => (
-						<Chip
+						<VVFilterChip
 							key={entry.value}
 							compact
 							selected={sourceFilter === entry.value}
@@ -62,7 +62,7 @@ export function SceneFilterBar({
 							accessibilityLabel={`来源：${entry.label}`}
 						>
 							{entry.label}
-						</Chip>
+						</VVFilterChip>
 					))}
 				</ScrollView>
 			)}

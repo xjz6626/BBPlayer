@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
-import { JSX, useCallback, useMemo, useRef } from 'react'
-import type { ScrollViewInstance } from 'react-native'
+import { JSX, useCallback, useMemo, useRef, useState } from 'react'
+import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native'
 import { ScrollView, View } from 'react-native'
 import Svg, { G, Text as SvgText } from 'react-native-svg'
 
@@ -39,13 +39,8 @@ export const WeeklyHeatMap = ({
 }: HeatMapProps) => {
 	const scrollViewRef = useRef<ScrollViewInstance>(null)
 	const scrolledRef = useRef(false)
-
-	const onLayout = useCallback(() => {
-		if (!scrolledRef.current && (rtl || initialScrollEnd)) {
-			scrolledRef.current = true
-			scrollViewRef.current?.scrollToEnd({ animated: false })
-		}
-	}, [rtl, initialScrollEnd])
+	const [viewportWidth, setViewportWidth] = useState<number>()
+	const stride = cellSize + cellGap
 
 	const startDay = dayjs(startDate || dayjs().subtract(1, 'year'))
 		.startOf('day')
@@ -81,6 +76,32 @@ export const WeeklyHeatMap = ({
 
 	const width = sidebarWidth + (cellSize + cellGap) * weeks.length
 	const height = headerHeight + (cellSize + cellGap) * 7
+
+	const onLayout = useCallback(
+		(event: LayoutChangeEvent) => {
+			const viewport = event.nativeEvent.layout.width
+			const columns = viewport / stride
+
+			if (Math.abs(columns - Math.round(columns)) > 0.001) return
+
+			if (!scrolledRef.current && (rtl || initialScrollEnd)) {
+				scrolledRef.current = true
+
+				// Android scrollToEnd can include native rounding/insets. Target an
+				// exact column so neither edge exposes a sliver of a neighbouring week.
+				const lastColumn = Math.max(
+					0,
+					Math.floor((width - sidebarWidth - viewport + 0.01) / stride),
+				)
+
+				scrollViewRef.current?.scrollTo({
+					x: lastColumn * stride,
+					animated: false,
+				})
+			}
+		},
+		[rtl, initialScrollEnd, stride, width, sidebarWidth],
+	)
 
 	const renderHeader = () => {
 		if (!isHeaderVisible) return null
@@ -175,7 +196,18 @@ export const WeeklyHeatMap = ({
 
 	if (scrollable) {
 		return (
-			<View style={[{ flexDirection: 'row' as const }, props.scrollStyle]}>
+			<View
+				style={[{ flexDirection: 'row' as const }, props.scrollStyle]}
+				onLayout={({ nativeEvent: { layout } }) =>
+					setViewportWidth(
+						Math.max(
+							0,
+							Math.floor((layout.width - sidebarWidth + 0.01) / stride) *
+								stride,
+						),
+					)
+				}
+			>
 				{isSidebarVisible && (
 					<Svg
 						width={sidebarWidth}
@@ -186,6 +218,8 @@ export const WeeklyHeatMap = ({
 				)}
 				<ScrollView
 					horizontal
+					style={{ maxWidth: viewportWidth }}
+					snapToInterval={stride}
 					ref={scrollViewRef}
 					onLayout={onLayout}
 					showsHorizontalScrollIndicator={false}

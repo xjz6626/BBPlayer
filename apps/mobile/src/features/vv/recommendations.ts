@@ -5,6 +5,7 @@ import { getVVDiscoverTag } from '@/features/vv/catalog'
 import { searchYouTubeTag } from '@/features/vv/discover'
 import {
 	arrangeVVTracks,
+	getWeeklyTracks,
 	needsSceneRecall,
 } from '@/features/vv/recommendationLogic'
 import {
@@ -29,37 +30,16 @@ import {
 	useTracedInfiniteQuery,
 	useTracedQuery,
 } from '@/hooks/utils/useTracedQuery'
-import {
-	getLatestWeeklyVocalRank,
-	type WeeklyRankData,
-} from '@/lib/services/weeklyVocalRank'
+import { getLatestWeeklyVocalRank } from '@/lib/services/weeklyVocalRank'
 import { mapBilibiliVideoDetailsToTrack } from '@/utils/bilibili-track'
 
 export {
 	arrangeVVTracks,
 	scoreVVTrack,
+	getWeeklyTracks,
+	getWeeklyMainEntries,
 	isBilibiliFeedCandidate,
 } from '@/features/vv/recommendationLogic'
-
-export function getWeeklyTracks(weekly?: WeeklyRankData) {
-	return (weekly?.sections ?? [])
-		.flatMap((section) => section.entries)
-		.flatMap((entry) => {
-			if (!entry.detail || entry.type !== 'rank') return []
-
-			return [
-				{
-					rank: entry.rank ?? Infinity,
-					track: toUnifiedBilibiliTrack(
-						mapBilibiliVideoDetailsToTrack(entry.detail),
-						{ tid: 30 },
-					),
-				},
-			]
-		})
-		.sort((a, b) => a.rank - b.rank)
-		.map((entry) => entry.track)
-}
 
 export function useVVWeeklyRank(enabled = true) {
 	return useTracedQuery({

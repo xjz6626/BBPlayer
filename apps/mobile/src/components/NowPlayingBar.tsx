@@ -42,7 +42,8 @@ import useAppStore from '@/hooks/stores/useAppStore'
 import { usePlayerQueueSheetStore } from '@/hooks/stores/usePlayerQueueSheetStore'
 import { NativeTabRailWidthContext } from '@/hooks/ui/useResponsiveLayout'
 import * as Haptics from '@/utils/haptics'
-import { resolveBilibiliImageUrl, resolveTrackCover } from '@/utils/imageUrl'
+import { resolveCoverImageUrl } from '@/utils/imageUrl'
+import { resolveTrackCover } from '@/utils/trackCover'
 
 import ActivityIndicator from './common/ActivityIndicator'
 
@@ -105,7 +106,7 @@ const resolveBarCover = (
 ) => {
 	const cover = resolveTrackCover(uniqueKey, coverUrl)
 
-	return Platform.OS === 'ios' ? resolveBilibiliImageUrl(cover, 200) : cover
+	return resolveCoverImageUrl(cover, 400)
 }
 
 // 按显示的图标决定操作：短暂缓冲时原生 isPlaying 会变成 false，但图标仍是暂停，点了应该暂停

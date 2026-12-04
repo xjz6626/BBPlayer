@@ -21,6 +21,17 @@ export default function RecommendationsPage() {
 	const [sourceFilter, setSourceFilter] = useState<MusicSourceFilter>('all')
 	const feed = useVVRecommendationsInfinite(scene, sourceFilter)
 	const playback = useVVPlayback()
+	const [manualRefreshing, setManualRefreshing] = useState(false)
+
+	const refresh = async () => {
+		setManualRefreshing(true)
+
+		try {
+			await feed.refetch()
+		} finally {
+			setManualRefreshing(false)
+		}
+	}
 
 	return (
 		<View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -34,9 +45,9 @@ export default function RecommendationsPage() {
 					tracks={feed.tracks}
 					isPending={feed.isPending}
 					isError={feed.isError}
-					refreshing={feed.isRefetching}
+					refreshing={manualRefreshing}
 					refetch={() => {
-						void feed.refetch()
+						void refresh()
 					}}
 					hasNextPage={feed.hasNextPage}
 					isFetchingNextPage={feed.isFetchingNextPage}

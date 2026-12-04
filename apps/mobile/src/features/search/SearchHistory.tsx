@@ -1,4 +1,4 @@
-import { Keyboard, ScrollView, StyleSheet, View } from 'react-native'
+import { Keyboard, StyleSheet, View } from 'react-native'
 import { Chip, IconButton, Text, useTheme } from 'react-native-paper'
 
 export interface SearchHistoryItem {
@@ -27,11 +27,10 @@ export default function SearchHistory({
 	const { colors } = useTheme()
 
 	return (
-		<ScrollView
+		<View
 			style={styles.historySection}
 			pointerEvents={panelVisible ? 'none' : 'auto'}
 			onTouchStart={onDismiss}
-			keyboardShouldPersistTaps='handled'
 		>
 			<View style={styles.historyHeader}>
 				<Text
@@ -75,13 +74,12 @@ export default function SearchHistory({
 					</Text>
 				)}
 			</View>
-		</ScrollView>
+		</View>
 	)
 }
 
 const styles = StyleSheet.create({
 	historySection: {
-		flex: 1,
 		paddingTop: 8,
 	},
 	historyHeader: {

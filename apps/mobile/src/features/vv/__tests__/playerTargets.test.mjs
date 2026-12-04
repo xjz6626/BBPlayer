@@ -126,3 +126,26 @@ test('stored player tracks provide the metadata required by YouTube playlist and
 	assert.equal(noArtist.artistChannelId, undefined)
 	assert.equal(noArtist.artistUrl, '')
 })
+
+test('comments route to Bilibili or Android YouTube and stay unavailable for local tracks', () => {
+	const { getPlayerCommentsTarget } = module.exports
+
+	const youtube = {
+		source: 'youtube',
+		youtubeMetadata: { videoId: 'MTXs3LIAE24' },
+	}
+
+	const target = getPlayerCommentsTarget(youtube, true)
+	assert.equal(target.pathname, '/comments/youtube/[videoId]')
+	assert.equal(target.params.videoId, youtube.youtubeMetadata.videoId)
+	assert.equal(getPlayerCommentsTarget(youtube, false), null)
+	assert.equal(
+		getPlayerCommentsTarget(
+			{ source: 'bilibili', bilibiliMetadata: { bvid: 'BV123' } },
+			false,
+		).params.bvid,
+		'BV123',
+	)
+	assert.equal(getPlayerCommentsTarget({ source: 'local' }, true), null)
+	assert.equal(getPlayerCommentsTarget(null, true), null)
+})

@@ -355,9 +355,7 @@ function HomePage() {
 					<View style={styles.searchbarContainer}>
 						<View ref={searchBarRef}>
 							<Searchbar
-								placeholder={
-									'搜索中V / 日V / 动漫歌曲，或粘贴 B站 / YouTube 链接'
-								}
+								placeholder={'搜索中V / 日V / 动漫，或粘贴链接'}
 								onChangeText={setSearchQuery}
 								value={searchQuery}
 								icon={isLoading ? 'loading' : 'magnify'}

@@ -22,6 +22,30 @@ vm.runInNewContext(code, { module, exports: module.exports })
 const { cleanVocaloidLyricKeyword: clean } = module.exports
 
 const cases = [
+	[
+		"今はいいんだよ。 - It's okay now（合作音乐人：KAFU）",
+		undefined,
+		'今はいいんだよ。',
+	],
+	[
+		'アフター・フレーバー - After Flavor（合作音乐人：GUMI）',
+		undefined,
+		'アフター・フレーバー',
+	],
+	['いますぐ輪廻 - Retry Now', undefined, 'いますぐ輪廻'],
+	['ビビデバ - BIBBIDIBA', undefined, 'ビビデバ'],
+	[
+		'ray (超かぐや姫！ Version) - Ray (Cosmic Princess Kaguya! Version)',
+		undefined,
+		'ray (超かぐや姫！ Version)',
+	],
+	['歌 – Song (合作音乐人: Artist)', undefined, '歌'],
+	['노래 — Song（feat. Singer）', undefined, '노래'],
+	['曲 (ft. Singer)', undefined, '曲'],
+	['曲 [feat. Singer]', undefined, '曲'],
+	['DECO*27 - 曲 - Song（合作音樂人：KAFU）', undefined, '曲'],
+	['アーティスト - Song', 'アーティスト', 'Song'],
+	['曲 - 另一首歌', undefined, '曲 - 另一首歌'],
 	['【洛天依原创】普通DISCO【PV付】', undefined, '普通DISCO'],
 	[
 		'【初音ミク】ラビットホール [Official MV] [4K] [中文字幕]',

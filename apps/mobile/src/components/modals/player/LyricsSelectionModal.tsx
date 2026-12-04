@@ -19,9 +19,11 @@ import { useGetMultiPageList } from '@/hooks/queries/bilibili/video'
 import { useSmartFetchLyrics } from '@/hooks/queries/lyrics'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import type { ModalPropsMap } from '@/types/navigation'
-import { resolveTrackCover } from '@/utils/imageUrl'
 import log, { reportErrorToSentry } from '@/utils/log'
+import { plainLyricsToLines } from '@/utils/plainLyrics'
 import toast from '@/utils/toast'
+import { resolveTrackCover } from '@/utils/trackCover'
+import { getTrackShareUrl } from '@/utils/trackShare'
 
 const LyricItem = memo(function LyricItem({
 	item,
@@ -191,7 +193,7 @@ const LyricsSelectionModal = () => {
 
 			return parsedLines
 		} catch {
-			return []
+			return plainLyricsToLines(lyricsData.lrc)
 		}
 	}, [lyricsData])
 
@@ -228,16 +230,10 @@ const LyricsSelectionModal = () => {
 
 	const isPageListPending = !!cid && isPageListQueryPending
 
-	// 计算 shareUrl
-	let shareUrl = `https://bbplayer.roitium.com/share/track?id=${encodeURIComponent(currentTrack?.uniqueKey ?? '')}&title=${encodeURIComponent(currentTrack?.title ?? '')}&cover=${encodeURIComponent(currentTrack?.coverUrl ?? '')}`
-
-	if (cid && pageList) {
-		const page = pageList.find((p) => p.cid === cid)
-
-		if (page) {
-			shareUrl += `&p=${page.page}`
-		}
-	}
+	const shareUrl = getTrackShareUrl(
+		currentTrack,
+		cid ? pageList?.find((page) => page.cid === cid)?.page : undefined,
+	)
 
 	const viewShotRef = useRef<ViewShotRef>(null)
 
@@ -394,7 +390,7 @@ const LyricsSelectionModal = () => {
 		)
 	}
 
-	if (currentTrack.source !== 'bilibili') {
+	if (currentTrack.source === 'local') {
 		return (
 			<>
 				<Dialog.Title>选择歌词分享</Dialog.Title>
@@ -403,7 +399,7 @@ const LyricsSelectionModal = () => {
 						variant='bodyMedium'
 						style={styles.errorText}
 					>
-						当前仅支持分享 Bilibili 来源的歌曲
+						当前仅支持分享 Bilibili 或 YouTube Music 来源的歌曲
 					</Text>
 				</Dialog.Content>
 				<Dialog.Actions>

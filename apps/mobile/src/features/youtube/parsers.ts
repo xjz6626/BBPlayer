@@ -1,12 +1,11 @@
-import {
-	youtubeResponseSchema,
-	youtubeTextSchema,
-	type YouTubeResponse,
-	type YouTubeValue,
-} from './schema'
+import { editablePlaylistId } from '@/features/youtube/playlistLogic'
+import { resolveYouTubeImageUrl } from '@/utils/imageUrl'
+
+import type { YouTubeResponse, YouTubeValue } from './schema'
 import type {
 	YouTubeBrowsePage,
 	YouTubeChip,
+	YouTubeCollectionItem,
 	YouTubeItem,
 	YouTubeMediaKind,
 	YouTubeShelf,
@@ -14,13 +13,17 @@ import type {
 } from './types'
 
 const object = (value: YouTubeValue): YouTubeResponse =>
-	!Array.isArray(value) && youtubeResponseSchema.allows(value) ? value : {}
+	// eslint-disable-next-line anti-slop/no-runtime-typeof -- JSON is already parsed at the API boundary; each renderer access must remain O(1).
+	typeof value === 'object' && value !== null && !Array.isArray(value)
+		? value
+		: {}
 
 const array = (value: YouTubeValue): YouTubeValue[] =>
 	Array.isArray(value) ? value : []
 
 const string = (value: YouTubeValue): string =>
-	youtubeTextSchema.allows(value) ? value : ''
+	// eslint-disable-next-line anti-slop/no-runtime-typeof -- Decode individual renderer fields without recursively validating the external JSON tree.
+	typeof value === 'string' ? value : ''
 
 const at = (value: YouTubeValue, ...keys: string[]): YouTubeValue =>
 	keys.reduce<YouTubeValue>((v, key) => object(v)[key], value)
@@ -70,7 +73,7 @@ function cover(value: YouTubeValue): string | null {
 		}
 	}
 
-	return best
+	return resolveYouTubeImageUrl(best, 720) ?? null
 }
 
 export function durationSeconds(value: string): number {
@@ -109,6 +112,63 @@ export function parseRelativeTimeToMs(
 							: 1
 
 	return now - Number(match[1]) * seconds * 1000
+}
+
+const MEDIA_LABEL =
+	/^(?:歌曲|视频|单曲|专辑|播放列表|音乐人|歌手|艺人|播客|song|video|single|album|ep|playlist|artist|podcast|mv|pv|曲|動画|シングル|アルバム|プレイリスト)$/i
+
+function isArtistMetadata(part: string): boolean {
+	return (
+		!part ||
+		MEDIA_LABEL.test(part) ||
+		/^[\s•·・—,、-]+$/.test(part) ||
+		durationSeconds(part) > 0 ||
+		/(?:次观看|次播放|播放次[数數]|位订阅者|每月听众|views?|plays?|subscribers?|listeners?)/i.test(
+			part,
+		) ||
+		/^\d{4}年?$/.test(part) ||
+		parseRelativeTimeToMs(part, 0) !== undefined
+	)
+}
+
+function extractArtistName(
+	artistRun: YouTubeValue,
+	...nodes: YouTubeValue[]
+): string {
+	const linkedArtist = string(object(artistRun).text).trim()
+
+	if (linkedArtist) return linkedArtist
+
+	for (const node of nodes) {
+		let parts = text(node).split(/[•·・]/)
+
+		// Without bullets, metadata can still occupy separate runs. Join adjacent
+		// name fragments so styling runs such as "Kasane " + "Teto" stay intact.
+		if (parts.length === 1 && runs(node).length > 1) {
+			let name = ''
+
+			for (const run of runs(node)) {
+				const fragment = string(object(run).text)
+
+				if (fragment.trim() && isArtistMetadata(fragment.trim())) {
+					if (name.trim()) break
+					continue
+				}
+
+				name += fragment
+			}
+
+			parts = [name]
+		}
+
+		for (const token of parts) {
+			const part = token.trim()
+
+			if (!isArtistMetadata(part)) return part
+		}
+	}
+
+	return ''
 }
 
 function mediaKind(
@@ -214,17 +274,19 @@ function itemRenderer(
 			at(artistRun, 'navigationEndpoint', 'browseEndpoint', 'browseId'),
 		)
 
-		const artistName =
-			string(object(artistRun).text) ||
-			text(value.ownerText) ||
-			text(value.shortBylineText) ||
-			string(object(runs(subtitleNode)[0]).text) ||
-			subtitle.split(' • ')[0]
+		const artistName = extractArtistName(
+			artistRun,
+			value.ownerText,
+			value.shortBylineText,
+			value.longBylineText,
+			subtitleNode,
+			...columns.slice(2),
+		)
 
 		const metadata = metadataNodes
 			.map(text)
 			.join(' • ')
-			.split(/[•·]/)
+			.split(/[•·・]/)
 			.map((part) => part.trim())
 
 		const time =
@@ -250,6 +312,7 @@ function itemRenderer(
 			kind: 'song',
 			videoId,
 			title,
+			subtitle,
 			artistName,
 			artistUrl: channel ? `https://www.youtube.com/channel/${channel}` : '',
 			artistChannelId: channel || undefined,
@@ -298,9 +361,14 @@ function itemRenderer(
 		coverUrl: cover(value.thumbnail ?? value.thumbnailRenderer),
 		section,
 		params: string(browse.params) || undefined,
+		editable: value.isEditable === true,
 		owned:
+			value.owned === true ||
+			value.isOwned === true ||
 			string(at(find(value.menu, 'playlistEditorEndpoint'), 'playlistId')) ===
-			browseId.replace(/^VL/, ''),
+				browseId.replace(/^VL/, '') ||
+			string(at(find(value.menu, 'deletePlaylistEndpoint'), 'playlistId')) ===
+				browseId.replace(/^VL/, ''),
 	}
 }
 
@@ -382,11 +450,12 @@ export function parseYouTubeBrowsePage(
 
 			const shelfItems: YouTubeItem[] = []
 
-			if (key === 'musicCardShelfRenderer') {
-				const top = itemRenderer(shelf, title, key)
+			const top =
+				key === 'musicCardShelfRenderer'
+					? itemRenderer(shelf, title, key)
+					: null
 
-				if (top) shelfItems.push(top)
-			}
+			if (top) shelfItems.push(top)
 
 			visit(
 				shelf.contents,
@@ -394,6 +463,16 @@ export function parseYouTubeBrowsePage(
 				key !== 'musicCarouselShelfRenderer' && allowContinuation,
 				shelfItems,
 			)
+
+			if (top?.kind === 'artist') {
+				// Artist top results omit the artist from their popular-song rows.
+				for (const item of shelfItems) {
+					if (item.kind !== 'song' || item.artistName) continue
+					item.artistName = top.title
+					item.artistChannelId ||= top.browseId
+					item.artistUrl ||= `https://www.youtube.com/channel/${top.browseId}`
+				}
+			}
 
 			if (key !== 'musicCarouselShelfRenderer' && allowContinuation)
 				visit({ continuations: shelf.continuations ?? [] }, title)
@@ -597,4 +676,109 @@ export function albumPlaylistId(response: YouTubeResponse): string | undefined {
 	}
 
 	return visit(response)
+}
+
+/** The add-to-playlist endpoint returns only the account's writable targets. */
+export function parseAddToPlaylistOptions(
+	response: YouTubeResponse,
+): YouTubeCollectionItem[] {
+	const result = new Map<string, YouTubeCollectionItem>()
+
+	function visit(value: YouTubeValue) {
+		const node = object(value)
+		const option = object(node.playlistAddToOptionRenderer)
+		const id = editablePlaylistId(string(option.playlistId))
+		const title = text(option.title).trim()
+
+		if (
+			id &&
+			title &&
+			option.isEditable !== false &&
+			option.disabled !== true
+		) {
+			const contains = string(option.containsSelectedVideos)
+			const privacy = string(option.privacy ?? option.privacyStatus)
+			result.set(id, {
+				kind: 'playlist',
+				browseId: `VL${id}`,
+				title,
+				subtitle: '我的歌单',
+				coverUrl: cover(option),
+				owned: true,
+				editable: true,
+				containsSelectedVideos:
+					contains === 'ALL' || contains === 'SOME' ? contains : 'NONE',
+				privacyStatus:
+					privacy === 'PRIVATE' ||
+					privacy === 'UNLISTED' ||
+					privacy === 'PUBLIC'
+						? privacy
+						: undefined,
+			})
+		}
+
+		for (const child of Array.isArray(value) ? value : Object.values(node))
+			visit(child)
+	}
+
+	visit(response)
+
+	return [...result.values()]
+}
+
+export function parseCreatedPlaylistId(
+	response: YouTubeResponse,
+): string | null {
+	return editablePlaylistId(string(response.playlistId))
+}
+
+export interface PlaylistEditResult {
+	status: 'added' | 'duplicate'
+}
+
+export function parsePlaylistEditResult(
+	response: YouTubeResponse,
+): PlaylistEditResult {
+	const messages: string[] = []
+
+	function visit(value: YouTubeValue) {
+		const node = object(value)
+
+		if (node.text) messages.push(text(node.text))
+
+		if (node.message) messages.push(text(node.message))
+
+		for (const child of Array.isArray(value) ? value : Object.values(node))
+			visit(child)
+	}
+
+	visit(response)
+	const message = messages.join(' ')
+
+	if (/permission|forbidden|not allowed|权限|无权/i.test(message))
+		throw new Error('没有此 YouTube Music 歌单的编辑权限')
+
+	if (/sign.?in|log.?in|登录/i.test(message))
+		throw new Error('请重新登录 YouTube Music 后再添加')
+
+	if (
+		find(response, 'confirmDialogEndpoint') ||
+		/duplicate|already (?:in|exists|contains)|已(?:在|存在|包含)|重复/i.test(
+			message,
+		)
+	)
+		return { status: 'duplicate' }
+
+	if (
+		response.error ||
+		/^(?:STATUS_FAILED|STATUS_ERROR|FAILED)$/.test(string(response.status))
+	)
+		throw new Error('YouTube Music 未能添加歌曲，请稍后重试')
+
+	if (
+		response.status === 'STATUS_SUCCEEDED' ||
+		find(response, 'playlistEditVideoAddedResultData')
+	)
+		return { status: 'added' }
+	throw new Error('未能确认歌曲是否加入歌单，请刷新后查看')
 }

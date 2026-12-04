@@ -19,6 +19,7 @@ function stripDecorations(title: string): string {
 		.replace(/【[^】]*】|\[[^\]]*\]/g, ' ')
 		.replace(/[（(]([^()（）]*)[)）]/g, (original: string, label: string) =>
 			parentheticalNoise.test(label.trim()) ||
+			/^(?:合作音乐人|合作音樂人)\s*[:：]/.test(label.trim()) ||
 			vocalist.test(label.trim()) ||
 			/原创|原創|翻调|翻調|翻唱/.test(label)
 				? ' '
@@ -64,6 +65,16 @@ export function cleanVocaloidLyricKeyword(
 		) {
 			keyword = stripDecorations(authorPrefix[2])
 		}
+	}
+
+	// Music titles often carry a Latin translation after their original title.
+	const bilingual = /^(.+?)\s+[-–—]\s+(.+)$/.exec(keyword)
+
+	const cjk =
+		/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+	if (bilingual && cjk.test(bilingual[1]) && !cjk.test(bilingual[2])) {
+		keyword = stripDecorations(bilingual[1])
 	}
 
 	return keyword || original

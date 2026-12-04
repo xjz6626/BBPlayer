@@ -356,7 +356,6 @@ const Lyrics = memo(function Lyrics({
 						variant='bodyMedium'
 						style={styles.rawLyricsText}
 					>
-						{lyrics ? '原始歌词：' : ''}
 						{lyrics.lrc}
 						{lyrics.tlyric ? `\n\n翻译歌词：${lyrics.tlyric}` : ''}
 					</Text>

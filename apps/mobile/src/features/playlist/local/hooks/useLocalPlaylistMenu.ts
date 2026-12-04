@@ -3,9 +3,15 @@ import { Icon } from '@expo/ui'
 import * as Clipboard from 'expo-clipboard'
 import { useRouter } from 'expo-router'
 import { useCallback } from 'react'
+import { Linking, Platform } from 'react-native'
 
 import { alert } from '@/components/modals/AlertModal'
 import type { TrackMenuItem } from '@/features/playlist/local/components/LocalPlaylistItem'
+import {
+	getPlayerArtistTarget,
+	playerTrackToYouTubeSong,
+} from '@/features/vv/playerTargets'
+import { useModalStore } from '@/hooks/stores/useModalStore'
 import { queryClient } from '@/lib/config/queryClient'
 import type { Playlist, Track } from '@/types/core/media'
 import { toastAndLogError } from '@/utils/error-handling'
@@ -144,63 +150,103 @@ export function useLocalPlaylistMenu({
 						})
 					},
 				},
+			)
+		}
+
+		if (item.source === 'youtube') {
+			if (Platform.OS === 'android')
+				menuItems.push({
+					title: '添加到 YouTube Music 歌单',
+					testID: 'track-menu-add-to-youtube-playlist',
+					leadingIcon: ADD_TO_PLAYLIST_ICON,
+					onPress: () =>
+						useModalStore.getState().open('AddSongToYouTubePlaylist', {
+							song: playerTrackToYouTubeSong(item),
+						}),
+				})
+			menuItems.push(
 				{
-					title:
-						downloadState === DownloadState.COMPLETED ? '删除缓存' : '缓存音频',
-					testID: 'track-menu-download',
-					leadingIcon:
-						downloadState === DownloadState.COMPLETED
-							? REMOVE_CACHE_ICON
-							: DOWNLOAD_ICON,
-					onPress: async () => {
-						if (downloadState === DownloadState.COMPLETED) {
-							await Orpheus.removeDownload(item.uniqueKey)
-							toast.success('删除缓存成功')
-							await queryClient.invalidateQueries({
-								queryKey: ['batchDownloadStatus'],
-							})
+					title: '查看作者',
+					testID: 'track-menu-view-artist',
+					leadingIcon: ARTIST_ICON,
+					onPress: () => {
+						const target = getPlayerArtistTarget(item)
+
+						if (target) router.navigate(target)
+					},
+				},
+				{
+					title: '在 YouTube Music 中打开',
+					testID: 'track-menu-open-youtube',
+					leadingIcon: LINK_ICON,
+					onPress: () => {
+						void Linking.openURL(
+							`https://music.youtube.com/watch?v=${encodeURIComponent(item.youtubeMetadata.videoId)}`,
+						).catch((error) =>
+							toastAndLogError('打开 YouTube Music 失败', error, SCOPE),
+						)
+					},
+				},
+			)
+		}
+
+		if (item.source === 'bilibili' || item.source === 'youtube') {
+			menuItems.push({
+				title:
+					downloadState === DownloadState.COMPLETED ? '删除缓存' : '缓存音频',
+				testID: 'track-menu-download',
+				leadingIcon:
+					downloadState === DownloadState.COMPLETED
+						? REMOVE_CACHE_ICON
+						: DOWNLOAD_ICON,
+				onPress: async () => {
+					if (downloadState === DownloadState.COMPLETED) {
+						await Orpheus.removeDownload(item.uniqueKey)
+						toast.success('删除缓存成功')
+						await queryClient.invalidateQueries({
+							queryKey: ['batchDownloadStatus'],
+						})
+
+						return
+					}
+
+					try {
+						const url = getInternalPlayUri(item)
+
+						if (!url) {
+							toastAndLogError('获取内部播放地址失败', '失败了！', SCOPE)
 
 							return
 						}
 
-						try {
-							const url = getInternalPlayUri(item)
+						let artistName: string | undefined
 
-							if (!url) {
-								toastAndLogError('获取内部播放地址失败', '失败了！', SCOPE)
-
-								return
-							}
-
-							let artistName: string | undefined
-
-							if (item.artist) {
-								artistName = item.artist.name
-							}
-
-							let artwork: string | undefined
-
-							if (item.coverUrl) {
-								artwork = item.coverUrl
-							}
-
-							await Orpheus.downloadTrack({
-								id: item.uniqueKey,
-								url: url,
-								title: item.title,
-								artist: artistName,
-								artwork: artwork,
-								duration: item.duration,
-							})
-
-							toast.success('已开始下载')
-						} catch (error) {
-							toastAndLogError('缓存音频失败', error, SCOPE)
+						if (item.artist) {
+							artistName = item.artist.name
 						}
-					},
-					isHighFreq: true,
+
+						let artwork: string | undefined
+
+						if (item.coverUrl) {
+							artwork = item.coverUrl
+						}
+
+						await Orpheus.downloadTrack({
+							id: item.uniqueKey,
+							url: url,
+							title: item.title,
+							artist: artistName,
+							artwork: artwork,
+							duration: item.duration,
+						})
+
+						toast.success('已开始下载')
+					} catch (error) {
+						toastAndLogError('缓存音频失败', error, SCOPE)
+					}
 				},
-			)
+				isHighFreq: true,
+			})
 		}
 
 		menuItems.push(

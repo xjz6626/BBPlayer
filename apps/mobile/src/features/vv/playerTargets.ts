@@ -64,3 +64,22 @@ export function playerTrackToYouTubeSong(track: YouTubeTrack): YouTubeSongItem {
 		duration: track.duration,
 	}
 }
+
+export function getPlayerCommentsTarget(
+	track: Track | null | undefined,
+	youtubeEnabled: boolean,
+) {
+	if (track?.source === 'bilibili')
+		return {
+			pathname: '/comments/[bvid]' as const,
+			params: { bvid: track.bilibiliMetadata.bvid },
+		}
+
+	if (track?.source === 'youtube' && youtubeEnabled)
+		return {
+			pathname: '/comments/youtube/[videoId]' as const,
+			params: { videoId: track.youtubeMetadata.videoId },
+		}
+
+	return null
+}

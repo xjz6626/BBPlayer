@@ -90,8 +90,12 @@ export function useVVUnifiedDynamicFeed(
 		Platform.OS === 'android',
 	)
 
-	const personal = usePersonalInformation()
-	const followings = useBilibiliFollowings(personal.data?.mid)
+	const personal = usePersonalInformation(bEnabled)
+
+	const followings = useBilibiliFollowings(
+		bEnabled ? personal.data?.mid : undefined,
+	)
+
 	const bili = useBilibiliDynamicFeed(creator?.bilibiliMid, bEnabled)
 
 	const artistKey = [
@@ -104,7 +108,7 @@ export function useVVUnifiedDynamicFeed(
 		span: { name: 'vv.dynamic.followed_artists' },
 		queryKey: artistKey,
 		queryFn: ({ signal }) => getSubscribedArtistList(signal),
-		enabled: hasYouTube,
+		enabled: yEnabled,
 		staleTime: 5 * 60 * 1000,
 	})
 
@@ -133,6 +137,7 @@ export function useVVUnifiedDynamicFeed(
 		getNextPageParam: getNextDynamicCursor,
 		enabled: yEnabled && (creator?.source === 'youtube' || artists.isSuccess),
 		staleTime: 60 * 1000,
+		retry: 1,
 	})
 
 	const creators = useMemo(() => {
@@ -192,9 +197,9 @@ export function useVVUnifiedDynamicFeed(
 	const refetch = () =>
 		Promise.allSettled([
 			...(bEnabled ? [bili.refetch()] : []),
-			...(hasYouTube ? [refreshYouTube()] : []),
-			...(hasBilibili ? [personal.refetch()] : []),
-			...(hasBilibili && personal.data?.mid ? [followings.refetch()] : []),
+			...(yEnabled ? [refreshYouTube()] : []),
+			...(bEnabled ? [personal.refetch()] : []),
+			...(bEnabled && personal.data?.mid ? [followings.refetch()] : []),
 		])
 
 	const fetchNextPage = () =>
@@ -239,9 +244,9 @@ export function useVVUnifiedDynamicFeed(
 			(bEnabled && bili.hasNextPage) || (yEnabled && youtube.hasNextPage),
 		hasNextFollowingPage:
 			hasBilibili && source !== 'youtube' && followings.hasNextPage,
-		isFetchingNextFollowingPage: followings.isFetchingNextPage,
+		isFetchingNextFollowingPage: bEnabled && followings.isFetchingNextPage,
 		fetchNextFollowingPage: () => {
-			if (hasBilibili && followings.hasNextPage && !followings.isFetching)
+			if (bEnabled && followings.hasNextPage && !followings.isFetching)
 				void followings.fetchNextPage()
 		},
 		refetch,

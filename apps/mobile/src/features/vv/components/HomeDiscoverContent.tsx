@@ -1,3 +1,6 @@
+// oxlint-disable-next-line import/no-unassigned-import
+import 'dayjs/locale/zh-cn'
+
 import { WeeklyHeatMap } from '@bbplayer/heatmap'
 import Color from 'color'
 import dayjs from 'dayjs'
@@ -24,7 +27,7 @@ import { UnifiedTrackCard } from '@/features/vv/components/UnifiedTrackCard'
 import { UnifiedTrackRow } from '@/features/vv/components/UnifiedTrackRow'
 import { YouTubeDiscoverShelves } from '@/features/vv/components/YouTubeDiscoverShelves'
 import {
-	getWeeklyTracks,
+	getWeeklyMainEntries,
 	useVVDiscoverFeed,
 	useVVWeeklyRank,
 } from '@/features/vv/recommendations'
@@ -35,6 +38,7 @@ import type {
 } from '@/features/vv/types'
 import { useUnifiedTrackActions } from '@/features/vv/useUnifiedTrackActions'
 import { useVVPlayback } from '@/features/vv/useVVPlayback'
+import { useEnrichYouTubeTrackTags } from '@/features/vv/youtubeTagEnrichment'
 import {
 	useYouTubeAccount,
 	YouTubeAccountDialog,
@@ -63,12 +67,14 @@ export function HomeDiscoverContent() {
 	const [accountVisible, setAccountVisible] = useState(false)
 	const loggedIn = useAppStore((state) => state.hasBilibiliCookie())
 	const feed = useVVDiscoverFeed(scene, sourceFilter)
+	const enrichedTracks = useEnrichYouTubeTrackTags(feed.tracks)
 
 	const showWeekly =
 		(scene === 'all' || scene === 'cn_vocaloid') && sourceFilter !== 'youtube'
 
 	const weekly = useVVWeeklyRank(showWeekly)
-	const weeklyTracks = getWeeklyTracks(weekly.data)
+	const weeklyEntries = getWeeklyMainEntries(weekly.data)
+	const weeklyTracks = weeklyEntries.map((entry) => entry.track)
 	const range = getPlayHistoryHeatmapRange()
 	const heatmap = usePlayHistoryHeatmap(range)
 	const { data: recent } = useRecentPlaylists()
@@ -153,11 +159,12 @@ export function HomeDiscoverContent() {
 						startDate={range.startDate}
 						endDate={range.endDate}
 						weekStartsOn={PLAY_HISTORY_HEATMAP_WEEK_STARTS_ON}
-						cellSize={18}
+						cellSize={16}
 						cellGap={4}
 						cellRadius={4}
 						initialScrollEnd
 						locale='zh-cn'
+						headerTextFormat='M月'
 						onCellPress={({ date }) =>
 							router.push(`/history/${dayjs(date).format('YYYY-MM-DD')}`)
 						}
@@ -258,21 +265,23 @@ export function HomeDiscoverContent() {
 									</Text>
 								</View>
 							</View>
-							{weeklyTracks.slice(0, 3).map((track, index) => (
-								<View
-									key={track.uniqueKey}
-									style={styles.rankRow}
-								>
-									<Text variant='labelLarge'>TOP {index + 1}</Text>
-									<View style={styles.rankTrack}>
-										<UnifiedTrackRow
-											item={track}
-											onPress={play}
-											menuItems={actions.buildMenuItems(track)}
-										/>
+							{weeklyEntries
+								.filter((entry) => entry.rank <= 3)
+								.map(({ track, rank }) => (
+									<View
+										key={track.uniqueKey}
+										style={styles.rankRow}
+									>
+										<Text variant='labelLarge'>TOP {rank}</Text>
+										<View style={styles.rankTrack}>
+											<UnifiedTrackRow
+												item={track}
+												onPress={play}
+												menuItems={actions.buildMenuItems(track)}
+											/>
+										</View>
 									</View>
-								</View>
-							))}
+								))}
 							<View style={styles.buttons}>
 								<Button
 									icon='play'
@@ -321,7 +330,7 @@ export function HomeDiscoverContent() {
 						showsHorizontalScrollIndicator={false}
 						contentContainerStyle={styles.cards}
 					>
-						{feed.tracks.map((track) => (
+						{enrichedTracks.map((track) => (
 							<UnifiedTrackCard
 								key={track.uniqueKey}
 								item={track}

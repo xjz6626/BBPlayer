@@ -1,14 +1,23 @@
 import { Orpheus } from '@bbplayer/orpheus'
 import { Platform } from 'react-native'
 
+import { parseYouTubePlayerTags } from '@/features/vv/singerTags'
+import {
+	editablePlaylistId,
+	isEditableYouTubePlaylist,
+} from '@/features/youtube/playlistLogic'
+
 import {
 	albumPlaylistId,
+	parseAddToPlaylistOptions,
+	parseCreatedPlaylistId,
+	parsePlaylistEditResult,
 	parseYouTubeBrowsePage,
 	parseYouTubeRadioPage,
 	parseYouTubeSearchPage,
 } from './parsers'
 import {
-	youtubeResponseSchema,
+	parseYouTubeResponse,
 	type YouTubeRequest,
 	type YouTubeResponse,
 } from './schema'
@@ -19,6 +28,16 @@ import type {
 	YouTubeMusicAccount,
 	YouTubeSongItem,
 } from './types'
+import {
+	extractYouTubeCommentsContinuation,
+	parseYouTubeCommentsPage,
+	type YouTubeCommentsPage,
+} from './youtubeComments'
+import {
+	extractYouTubeLyricsBrowseId,
+	parseYouTubeTimedLyricsToLrc,
+	parseYouTubePlainLyricsToLrc,
+} from './youtubeLyrics'
 
 export { youtubeAccountKey, youtubeCloudKey } from './keys'
 
@@ -41,7 +60,7 @@ async function request(
 		subscriptions,
 	)
 
-	return youtubeResponseSchema.assert(JSON.parse(json))
+	return parseYouTubeResponse(json)
 }
 
 export async function browseYouTubeMusic(
@@ -102,9 +121,13 @@ export async function getSubscribedArtistList(
 	return { artists, ids, names, avatarByChannelId }
 }
 
-export async function likeYouTubeSong(song: YouTubeSongItem, liked: boolean) {
+export async function likeYouTubeSong(
+	song: YouTubeSongItem | string,
+	liked: boolean,
+) {
 	await request(liked ? 'like/like' : 'like/removelike', {
-		target: { videoId: song.videoId },
+		// oxlint-disable-next-line anti-slop/no-runtime-typeof -- Accept an ID for queue operations and a song for existing callers.
+		target: { videoId: typeof song === 'string' ? song : song.videoId },
 	})
 }
 
@@ -119,14 +142,148 @@ export async function subscribeYouTubeArtist(
 	)
 }
 
+export async function getEditableYouTubePlaylists(
+	videoId?: string,
+): Promise<YouTubeCollectionItem[]> {
+	try {
+		const options = parseAddToPlaylistOptions(
+			await request(
+				'playlist/get_add_to_playlist',
+				videoId ? { videoIds: [videoId] } : {},
+			),
+		)
+
+		if (options.length) return options
+	} catch {
+		// Some WEB_REMIX accounts omit the picker; use explicit editor ownership below.
+	}
+
+	const playlists = new Map<string, YouTubeCollectionItem>()
+	const tokens = new Set<string>()
+	let continuation: string | null = null
+
+	do {
+		const page = await browseYouTubeMusic(
+			'FEmusic_liked_playlists',
+			continuation,
+		)
+
+		for (const item of page.items) {
+			if (item.kind !== 'song' && isEditableYouTubePlaylist(item))
+				playlists.set(item.browseId, item)
+		}
+
+		continuation = page.continuation
+
+		if (continuation && tokens.has(continuation)) break
+
+		if (continuation) tokens.add(continuation)
+	} while (continuation)
+
+	return [...playlists.values()]
+}
+
 export async function addSongToYouTubePlaylist(
 	song: YouTubeSongItem,
 	playlist: YouTubeCollectionItem,
 ) {
-	await request('browse/edit_playlist', {
-		playlistId: playlist.browseId.replace(/^VL/, ''),
-		actions: [{ action: 'ACTION_ADD_VIDEO', addedVideoId: song.videoId }],
-	})
+	const playlistId = editablePlaylistId(playlist.browseId)
+
+	if (!playlistId || playlist.kind !== 'playlist')
+		throw new Error('此歌单为只读歌单，无法添加歌曲')
+
+	if (playlist.owned === false && playlist.editable !== true)
+		throw new Error('没有此 YouTube Music 歌单的编辑权限')
+
+	if (!/^[A-Za-z0-9_-]{11}$/.test(song.videoId))
+		throw new Error('无效的 YouTube 歌曲 ID')
+
+	if (playlist.containsSelectedVideos === 'ALL')
+		return { status: 'duplicate' as const }
+
+	const action = {
+		action: 'ACTION_ADD_VIDEO' as const,
+		addedVideoId: song.videoId,
+	}
+
+	const body: YouTubeRequest = {
+		playlistId,
+		actions: [action],
+	}
+
+	let response: YouTubeResponse
+
+	try {
+		try {
+			response = await request('browse/edit_playlist', {
+				...body,
+				actions: [
+					{
+						...action,
+						dedupeOption: 'DEDUPE_OPTION_CHECK',
+					},
+				],
+			})
+		} catch (error) {
+			if (!(error instanceof Error && error.message.includes('（400）')))
+				throw error
+			response = await request('browse/edit_playlist', body)
+		}
+
+		return parsePlaylistEditResult(response)
+	} catch (error) {
+		if (error instanceof Error && error.message.includes('该歌曲已在此歌单中'))
+			return { status: 'duplicate' as const }
+		throw error
+	}
+}
+
+export interface CreateYouTubePlaylistOptions {
+	title: string
+	description?: string
+	privacyStatus?: 'PRIVATE' | 'UNLISTED' | 'PUBLIC'
+	videoIds?: string[]
+}
+
+export async function createYouTubePlaylist(
+	options: CreateYouTubePlaylistOptions,
+): Promise<YouTubeCollectionItem> {
+	const title = options.title.trim()
+
+	if (!title) throw new Error('请输入歌单名称')
+
+	const body: YouTubeRequest = {
+		title,
+		description: options.description?.trim() ?? '',
+		privacyStatus: options.privacyStatus ?? 'PRIVATE',
+	}
+
+	if (options.videoIds?.length) body.videoIds = options.videoIds
+
+	const playlistId = parseCreatedPlaylistId(
+		await request('playlist/create', body),
+	)
+
+	if (!playlistId)
+		throw new Error('YouTube Music 未返回新歌单，请刷新音乐库后重试')
+
+	return {
+		kind: 'playlist',
+		browseId: `VL${playlistId}`,
+		title,
+		subtitle: '我的歌单',
+		coverUrl: null,
+		owned: true,
+		editable: true,
+		privacyStatus: body.privacyStatus,
+	}
+}
+
+export async function getYouTubeVideoTags(videoId: string) {
+	if (!/^[A-Za-z0-9_-]{11}$/.test(videoId))
+		throw new Error('无效的 YouTube 歌曲 ID')
+
+	return parseYouTubePlayerTags(await request('player', { videoId }))
 }
 
 export async function saveYouTubeCollection(
@@ -220,4 +377,45 @@ export async function searchYouTubeMusicRich(
 		...page,
 		continuation: page.continuation === continuation ? null : page.continuation,
 	}
+}
+
+export async function getYouTubeMusicLyrics(
+	videoId: string,
+): Promise<string | null> {
+	const browseId = extractYouTubeLyricsBrowseId(
+		await request('lyrics/next', { videoId, isAudioOnly: true }),
+	)
+
+	if (!browseId) return null
+	const response = await request('lyrics/browse', { browseId })
+
+	return (
+		parseYouTubeTimedLyricsToLrc(response) ??
+		parseYouTubePlainLyricsToLrc(response) ??
+		parseYouTubePlainLyricsToLrc(await request('browse', { browseId }))
+	)
+}
+
+export async function getYouTubeComments(
+	videoId: string,
+	continuation?: string | null,
+): Promise<YouTubeCommentsPage> {
+	let token = continuation
+
+	if (!token)
+		token = extractYouTubeCommentsContinuation(
+			await request('web/next', { videoId }),
+		)
+
+	if (!token) return { items: [], nextContinuation: null }
+
+	return parseYouTubeCommentsPage(
+		await request('web/next', { continuation: token }),
+	)
+}
+
+export async function getYouTubeCommentReplies(
+	continuation: string,
+): Promise<YouTubeCommentsPage> {
+	return parseYouTubeCommentsPage(await request('web/next', { continuation }))
 }

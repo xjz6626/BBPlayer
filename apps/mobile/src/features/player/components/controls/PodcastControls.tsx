@@ -1,8 +1,10 @@
+import { useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import { useTheme } from 'react-native-paper'
 
 import IconButton from '@/components/common/IconButton'
+import { getPlayerCommentsTarget } from '@/features/vv/playerTargets'
 import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import { usePlaybackOptions } from '@/hooks/player/usePlaybackOptions'
 import { useModalStore } from '@/hooks/stores/useModalStore'
@@ -26,11 +28,17 @@ export function PodcastControls({
 }) {
 	const { colors } = useTheme()
 	const currentTrack = useCurrentTrack()
-	// 只有 B 站曲目有评论区，本地曲目不显示入口。
-	const showComments = commentsPane && currentTrack?.source === 'bilibili'
+	const router = useRouter()
+
+	const commentsTarget = getPlayerCommentsTarget(
+		currentTrack,
+		Platform.OS === 'android',
+	)
+
+	const showComments = !!commentsTarget
 
 	const commentsOpen = usePlayerCommentsPaneStore(
-		(state) => showComments && state.isOpen,
+		(state) => commentsPane && showComments && state.isOpen,
 	)
 
 	const { speed, sleepEndTime } = usePlaybackOptions()
@@ -72,7 +80,10 @@ export function PodcastControls({
 					{
 						icon: 'comment-text-outline',
 						accessibilityLabel: '打开评论',
-						onPress: () => usePlayerCommentsPaneStore.getState().toggle(),
+						onPress: () => {
+							if (commentsPane) usePlayerCommentsPaneStore.getState().toggle()
+							else if (commentsTarget) router.navigate(commentsTarget)
+						},
 						selected: commentsOpen,
 					},
 				]
