@@ -10,7 +10,7 @@ import { queryClient } from '@/lib/config/queryClient'
 import toast from '@/utils/toast'
 
 import { clearYouTubeCloudQueries } from './accountCache'
-import { getYouTubeAccount, youtubeAccountKey } from './api'
+import { getYouTubeAccount, youtubeAccountKey, youtubeCloudKey } from './api'
 
 export function useYouTubeAccount() {
 	return useTracedQuery({
@@ -35,7 +35,9 @@ export function YouTubeAccountDialog({
 	const [working, setWorking] = useState(false)
 	const [error, setError] = useState('')
 
-	const changeAccount = async (operation: 'login' | 'import' | 'logout') => {
+	const changeAccount = async (
+		operation: 'login' | 'refresh' | 'import' | 'logout',
+	) => {
 		if (busy.current) return
 		busy.current = true
 		setWorking(true)
@@ -44,6 +46,8 @@ export function YouTubeAccountDialog({
 		try {
 			if (operation === 'login') {
 				if (!(await Orpheus.loginYouTubeMusic())) return
+			} else if (operation === 'refresh') {
+				if (!(await Orpheus.refreshYouTubeMusicSession())) return
 			} else if (operation === 'import') {
 				const selection = await DocumentPicker.getDocumentAsync({
 					type: ['application/json', 'text/plain'],
@@ -66,6 +70,7 @@ export function YouTubeAccountDialog({
 
 			await clearYouTubeCloudQueries(queryClient)
 			await queryClient.invalidateQueries({ queryKey: youtubeAccountKey })
+			await queryClient.resetQueries({ queryKey: youtubeCloudKey })
 			toast.success(
 				operation === 'logout'
 					? '已退出 YouTube Music'
@@ -109,6 +114,15 @@ export function YouTubeAccountDialog({
 					>
 						{account ? '切换 Google 账号 / 频道' : '使用 Google 登录'}
 					</Button>
+					{account ? (
+						<Button
+							testID='youtube-account-refresh'
+							disabled={working}
+							onPress={() => void changeAccount('refresh')}
+						>
+							刷新会话
+						</Button>
+					) : null}
 					<Button
 						disabled={working}
 						onPress={() => void changeAccount('import')}

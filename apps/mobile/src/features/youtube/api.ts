@@ -9,12 +9,14 @@ import {
 
 import {
 	albumPlaylistId,
+	extractYouTubeRadioAutomix,
 	parseAddToPlaylistOptions,
 	parseCreatedPlaylistId,
 	parsePlaylistEditResult,
 	parseYouTubeBrowsePage,
 	parseYouTubeRadioPage,
 	parseYouTubeSearchPage,
+	PlaylistDedupeOptionError,
 } from './parsers'
 import {
 	parseYouTubeResponse,
@@ -206,31 +208,31 @@ export async function addSongToYouTubePlaylist(
 		addedVideoId: song.videoId,
 	}
 
-	const body: YouTubeRequest = {
-		playlistId,
-		actions: [action],
-	}
-
-	let response: YouTubeResponse
+	const edit = async (dedupe: boolean) =>
+		parsePlaylistEditResult(
+			await request('browse/edit_playlist', {
+				playlistId,
+				actions: [
+					dedupe ? { ...action, dedupeOption: 'DEDUPE_OPTION_CHECK' } : action,
+				],
+			}),
+		)
 
 	try {
 		try {
-			response = await request('browse/edit_playlist', {
-				...body,
-				actions: [
-					{
-						...action,
-						dedupeOption: 'DEDUPE_OPTION_CHECK',
-					},
-				],
-			})
+			return await edit(true)
 		} catch (error) {
-			if (!(error instanceof Error && error.message.includes('（400）')))
+			if (
+				!(error instanceof Error) ||
+				!(
+					error instanceof PlaylistDedupeOptionError ||
+					/\b400\b|\bbad request\b|\bdedupe[_ ]?option/i.test(error.message)
+				)
+			)
 				throw error
-			response = await request('browse/edit_playlist', body)
-		}
 
-		return parsePlaylistEditResult(response)
+			return await edit(false)
+		}
 	} catch (error) {
 		if (error instanceof Error && error.message.includes('该歌曲已在此歌单中'))
 			return { status: 'duplicate' as const }
@@ -328,15 +330,31 @@ export async function getYouTubeRadio(
 	videoId: string,
 	continuation?: string | null,
 ): Promise<YouTubeBrowsePage> {
-	const body: YouTubeRequest = {
-		videoId,
-		playlistId: `RDAMVM${videoId}`,
+	const audioPanel = {
 		isAudioOnly: true,
 		enablePersistentPlaylistPanel: true,
 	}
 
-	if (continuation) body.continuation = continuation
-	const page = parseYouTubeRadioPage(await request('next', body))
+	const response = await request('next', {
+		...audioPanel,
+		videoId,
+		playlistId: `RDAMVM${videoId}`,
+		...(continuation ? { continuation } : { params: 'wAEB' }),
+	})
+
+	let page = parseYouTubeRadioPage(response)
+
+	if (
+		!continuation &&
+		!page.items.some((item) => item.kind === 'song' && item.videoId !== videoId)
+	) {
+		const automix = extractYouTubeRadioAutomix(response)
+
+		if (automix)
+			page = parseYouTubeRadioPage(
+				await request('next', { ...audioPanel, ...automix }),
+			)
+	}
 
 	return {
 		...page,

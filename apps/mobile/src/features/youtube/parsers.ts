@@ -400,6 +400,17 @@ export function parseYouTubeBrowsePage(
 
 		const node = object(value)
 
+		if (node.playlistPanelVideoWrapperRenderer) {
+			visit(
+				at(node.playlistPanelVideoWrapperRenderer, 'primaryRenderer'),
+				section,
+				allowContinuation,
+				target,
+			)
+
+			return
+		}
+
 		for (const key of [
 			'musicResponsiveListItemRenderer',
 			'musicTwoRowItemRenderer',
@@ -617,6 +628,23 @@ export function parseYouTubeRadioPage(
 	return parseYouTubeBrowsePage(panel ? { contents: panel } : response)
 }
 
+export function extractYouTubeRadioAutomix(response: YouTubeResponse) {
+	const endpoint = object(
+		at(
+			find(response, 'automixPreviewVideoRenderer'),
+			'content',
+			'automixPlaylistVideoRenderer',
+			'navigationEndpoint',
+			'watchPlaylistEndpoint',
+		),
+	)
+
+	const playlistId = string(endpoint.playlistId)
+	const params = string(endpoint.params) || undefined
+
+	return playlistId ? { playlistId, params } : null
+}
+
 export function parseYouTubeSearchPage(
 	response: YouTubeResponse,
 ): YouTubeBrowsePage {
@@ -736,48 +764,83 @@ export interface PlaylistEditResult {
 	status: 'added' | 'duplicate'
 }
 
+export class PlaylistDedupeOptionError extends Error {
+	constructor() {
+		super('YouTube Music 拒绝了歌单去重选项')
+	}
+}
+
 export function parsePlaylistEditResult(
 	response: YouTubeResponse,
 ): PlaylistEditResult {
 	const messages: string[] = []
+	const toastMessages: string[] = []
+	let hasErrorAlert = false
 
-	function visit(value: YouTubeValue) {
+	function visit(value: YouTubeValue, currentMessages = messages) {
 		const node = object(value)
 
-		if (node.text) messages.push(text(node.text))
+		if (node.text) currentMessages.push(text(node.text))
 
-		if (node.message) messages.push(text(node.message))
+		if (node.message) currentMessages.push(text(node.message))
 
-		for (const child of Array.isArray(value) ? value : Object.values(node))
-			visit(child)
+		if (object(node.alertRenderer).type === 'ERROR') hasErrorAlert = true
+
+		if (Array.isArray(value)) {
+			for (const child of value) visit(child, currentMessages)
+
+			return
+		}
+
+		for (const [key, child] of Object.entries(node))
+			visit(child, key === 'addToToastAction' ? toastMessages : currentMessages)
 	}
 
 	visit(response)
 	const message = messages.join(' ')
+	const allMessages = `${message} ${toastMessages.join(' ')}`
+	const error = object(response.error)
 
-	if (/permission|forbidden|not allowed|权限|无权/i.test(message))
-		throw new Error('没有此 YouTube Music 歌单的编辑权限')
-
-	if (/sign.?in|log.?in|登录/i.test(message))
-		throw new Error('请重新登录 YouTube Music 后再添加')
+	const failed =
+		response.error ||
+		hasErrorAlert ||
+		/^(?:STATUS_FAILED|STATUS_ERROR|FAILED)$/.test(string(response.status))
 
 	if (
+		error.code === 403 ||
+		error.status === 'PERMISSION_DENIED' ||
+		/permission|forbidden|not allowed|权限|无权/i.test(allMessages)
+	)
+		throw new Error('没有此 YouTube Music 歌单的编辑权限')
+
+	if (
+		error.code === 401 ||
+		error.status === 'UNAUTHENTICATED' ||
+		/sign.?in|log.?in|登录/i.test(allMessages)
+	)
+		throw new Error('请重新登录 YouTube Music 后再添加')
+
+	// Successful add toasts can contain 已添加. A failed edit can use the same wording for a duplicate.
+	if (
 		find(response, 'confirmDialogEndpoint') ||
-		/duplicate|already (?:in|exists|contains)|已(?:在|存在|包含)|重复/i.test(
-			message,
+		find(response, 'confirmDialogRenderer') ||
+		/duplicate|already (?:in|exists|contains|added)|已(?:在|存在|包含|添加)|重复/i.test(
+			failed ? allMessages : message,
 		)
 	)
 		return { status: 'duplicate' }
 
-	if (
-		response.error ||
-		/^(?:STATUS_FAILED|STATUS_ERROR|FAILED)$/.test(string(response.status))
-	)
+	if (failed) {
+		if (error.code === 400 || /\bdedupe[_ ]?option/i.test(allMessages))
+			throw new PlaylistDedupeOptionError()
+
 		throw new Error('YouTube Music 未能添加歌曲，请稍后重试')
+	}
 
 	if (
 		response.status === 'STATUS_SUCCEEDED' ||
-		find(response, 'playlistEditVideoAddedResultData')
+		find(response, 'playlistEditVideoAddedResultData') ||
+		find(response, 'addToToastAction')
 	)
 		return { status: 'added' }
 	throw new Error('未能确认歌曲是否加入歌单，请刷新后查看')

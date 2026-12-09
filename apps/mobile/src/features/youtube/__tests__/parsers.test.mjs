@@ -7,6 +7,8 @@ import vm from 'node:vm'
 
 import ts from 'typescript'
 
+import { plain, tsModuleLoader } from '../../../test/loadTsModule.mjs'
+
 const require = createRequire(
 	new URL('../../../../package.json', import.meta.url),
 )
@@ -54,6 +56,65 @@ const decode = (response) =>
 const browse = (response) => parser.parseYouTubeBrowsePage(decode(response))
 
 const title = (text) => ({ runs: [{ text }] })
+
+test('playlist edits detect failed duplicate dialogs and localized duplicate messages', () => {
+	for (const payload of [
+		{ actions: [{ confirmDialogRenderer: {} }] },
+		{ actions: [{ confirmDialogEndpoint: {} }] },
+		{ alerts: [{ text: title('此视频已添加到该播放列表中') }] },
+		{ alerts: [{ text: title('This video was already added') }] },
+		{
+			actions: [
+				{ addToToastAction: { text: title('This video was already added') } },
+			],
+		},
+	]) {
+		const result = parser.parsePlaylistEditResult(
+			decode({ status: 'STATUS_FAILED', ...payload }),
+		)
+
+		assert.equal(result.status, 'duplicate')
+	}
+})
+
+test('playlist edits accept explicit status, video result data, and success toasts', () => {
+	for (const response of [
+		{ status: 'STATUS_SUCCEEDED' },
+		{ playlistEditResults: [{ playlistEditVideoAddedResultData: {} }] },
+		{ actions: [{ addToToastAction: { text: title('已添加到播放列表') } }] },
+	])
+		assert.equal(
+			parser.parsePlaylistEditResult(decode(response)).status,
+			'added',
+		)
+})
+
+test('playlist edit errors take precedence over a success toast', () => {
+	const actions = [{ addToToastAction: {} }]
+
+	for (const { response, message } of [
+		{
+			response: { error: { message: 'Permission denied' } },
+			message: /编辑权限/,
+		},
+		{
+			response: { alerts: [{ text: title('Sign in to continue') }] },
+			message: /重新登录/,
+		},
+		{ response: { error: { code: 403 } }, message: /编辑权限/ },
+		{ response: { error: { status: 'UNAUTHENTICATED' } }, message: /重新登录/ },
+		{ response: { error: { message: '请求失败' } }, message: /未能添加/ },
+		{ response: { status: 'STATUS_FAILED' }, message: /未能添加/ },
+		{
+			response: { alerts: [{ alertRenderer: { type: 'ERROR' } }] },
+			message: /未能添加/,
+		},
+	])
+		assert.throws(
+			() => parser.parsePlaylistEditResult(decode({ actions, ...response })),
+			message,
+		)
+})
 
 const song = (id = 'MTXs3LIAE24') => ({
 	title: title('ラビットホール'),
@@ -875,6 +936,114 @@ test('radio playlist panels preserve playable queue entries and both continuatio
 
 	assert.equal(page.items.length, 1)
 	assert.equal(page.continuation, 'more')
+})
+
+test('radio wrappers only contribute their primary playable song', () => {
+	const page = parser.parseYouTubeRadioPage({
+		playlistPanelRenderer: {
+			contents: [
+				{
+					playlistPanelVideoWrapperRenderer: {
+						primaryRenderer: { playlistPanelVideoRenderer: song() },
+						counterpart: [
+							{
+								counterpartRenderer: {
+									playlistPanelVideoRenderer: song('12345678901'),
+								},
+							},
+						],
+					},
+				},
+			],
+		},
+	})
+
+	assert.deepEqual(
+		Array.from(page.items, (item) => item.videoId),
+		['MTXs3LIAE24'],
+	)
+})
+
+test('radio sends initial params and follows a seed-only automix playlist', async () => {
+	const videoId = 'MTXs3LIAE24'
+	const recommendationId = '12345678901'
+	const endpoint = { playlistId: 'RDAMPLautomix', params: 'automix-params' }
+
+	const preview = {
+		automixPreviewVideoRenderer: {
+			content: {
+				automixPlaylistVideoRenderer: {
+					navigationEndpoint: { watchPlaylistEndpoint: endpoint },
+				},
+			},
+		},
+	}
+
+	const initial = {
+		playlistPanelRenderer: {
+			contents: [{ playlistPanelVideoRenderer: song() }, preview],
+		},
+	}
+
+	const calls = []
+
+	const loadApi = tsModuleLoader({
+		'@bbplayer/orpheus': {
+			Orpheus: {
+				requestYouTubeMusicJson: async (name, json) => {
+					assert.equal(name, 'next')
+					calls.push(JSON.parse(json))
+
+					return JSON.stringify(
+						calls.length === 2
+							? {
+									playlistPanelRenderer: {
+										contents: [
+											{ playlistPanelVideoRenderer: song(recommendationId) },
+											preview,
+										],
+										continuations: [
+											{ nextRadioContinuationData: { continuation: 'more' } },
+										],
+									},
+								}
+							: initial,
+					)
+				},
+			},
+		},
+		'react-native': { Platform: { OS: 'android' } },
+	})
+
+	const { getYouTubeRadio } = loadApi('features/youtube/api.ts')
+
+	assert.deepEqual(plain(parser.extractYouTubeRadioAutomix(initial)), endpoint)
+	assert.equal(parser.extractYouTubeRadioAutomix({}), null)
+
+	const page = await getYouTubeRadio(videoId, null)
+	assert.deepEqual(
+		Array.from(page.items, (item) => item.videoId),
+		[recommendationId],
+	)
+	assert.equal(page.continuation, 'more')
+	await getYouTubeRadio(videoId, page.continuation)
+	assert.deepEqual(calls, [
+		{
+			videoId,
+			playlistId: `RDAMVM${videoId}`,
+			params: 'wAEB',
+			isAudioOnly: true,
+			enablePersistentPlaylistPanel: true,
+		},
+		{ ...endpoint, isAudioOnly: true, enablePersistentPlaylistPanel: true },
+		{
+			videoId,
+			playlistId: `RDAMVM${videoId}`,
+			continuation: 'more',
+			isAudioOnly: true,
+			enablePersistentPlaylistPanel: true,
+		},
+	])
 })
 
 test('rich WEB_REMIX search preserves song, artist and album top results plus typed shelves', () => {

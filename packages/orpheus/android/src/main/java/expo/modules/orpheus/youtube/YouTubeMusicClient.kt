@@ -42,6 +42,32 @@ internal data class RequestPlan(
 
 private const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+private fun parseCookiePair(pair: String): Pair<String, String>? {
+    val separator = pair.indexOf('=')
+    if (separator < 0) return null
+    val name = pair.substring(0, separator).trim()
+    return name.takeIf { it.isNotEmpty() }?.let { it to pair.substring(separator + 1).trim() }
+}
+
+internal fun parseCookieHeader(cookie: String): Map<String, String> =
+    cookie.split(';').mapNotNull(::parseCookiePair).toMap()
+
+internal fun mergeResponseCookies(existingCookie: String, setCookieHeaders: List<String>): String? {
+    if (setCookieHeaders.isEmpty()) return null
+    val existing = parseCookieHeader(existingCookie)
+    val merged = existing.toMutableMap()
+    for (header in setCookieHeaders) {
+        val (name, value) = parseCookiePair(header.substringBefore(';')) ?: continue
+        if (value.isEmpty() || value.equals("deleted", ignoreCase = true)) continue
+        val expiresImmediately = header.substringAfter(';', "").split(';').any { attribute ->
+            val (key, age) = parseCookiePair(attribute) ?: return@any false
+            key.equals("Max-Age", ignoreCase = true) && age.toLongOrNull()?.let { it <= 0 } == true
+        }
+        if (!expiresImmediately) merged[name] = value
+    }
+    return merged.takeIf { it != existing }?.entries?.joinToString("; ") { (name, value) -> "$name=$value" }
+}
+
 internal fun buildRequestPlan(session: YouTubeSession?, endpoint: String, subscriptions: Boolean, date: String): RequestPlan {
     val nativeLyrics = endpoint == "lyrics/next" || endpoint == "lyrics/browse"
     val publicWeb = endpoint == "web/next"
@@ -74,6 +100,12 @@ internal object YouTubeMusicClient {
     val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
+
+    fun resetConnections() {
+        client.connectionPool.evictAll()
+        YouTubeRepository.resetConnections()
+    }
+
     private val endpoints = setOf("browse", "next", "search", "account/account_menu", "like/like", "like/removelike",
         "subscription/subscribe", "subscription/unsubscribe", "browse/edit_playlist", "playlist/create", "playlist/get_add_to_playlist", "player", "web/next", "lyrics/next", "lyrics/browse")
 
@@ -114,21 +146,28 @@ internal object YouTubeMusicClient {
         pair.getOrNull(1)?.takeIf { _ -> pair[0] == name }
     }
 
+    fun authCookie(cookie: String): String? = listOf("SAPISID", "__Secure-3PAPISID").firstNotNullOfOrNull { name ->
+        cookieValue(cookie, name)?.takeIf { it.isNotBlank() && !it.equals("deleted", ignoreCase = true) }
+    }
+
     fun authorization(cookie: String, origin: String, seconds: Long = System.currentTimeMillis() / 1000): String {
-        val sapisid = cookieValue(cookie, "SAPISID") ?: cookieValue(cookie, "__Secure-3PAPISID")
-            ?: throw IOException("YouTube 登录已失效，请重新登录")
+        val sapisid = authCookie(cookie) ?: throw IOException("YouTube 登录已失效，请重新登录")
         val digest = MessageDigest.getInstance("SHA-1").digest("$seconds $sapisid $origin".toByteArray())
         return "SAPISIDHASH ${seconds}_" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun request(session: YouTubeSession?, endpoint: String, payload: JsonObject, subscriptions: Boolean = false): JsonObject =
-        performRequest(session, endpoint, payload, subscriptions, ::parseResponse)
+    fun request(session: YouTubeSession?, endpoint: String, payload: JsonObject, subscriptions: Boolean = false,
+        onSessionUpdated: ((YouTubeSession) -> Unit)? = null): JsonObject =
+        performRequest(session, endpoint, payload, subscriptions, onSessionUpdated, ::parseResponse)
 
-    fun requestRawJson(session: YouTubeSession?, endpoint: String, payload: JsonObject, subscriptions: Boolean = false): String =
-        performRequest(session, endpoint, payload, subscriptions, ::validateRawResponse)
+    fun requestRawJson(session: YouTubeSession?, endpoint: String, payload: JsonObject, subscriptions: Boolean = false,
+        onSessionUpdated: ((YouTubeSession) -> Unit)? = null): String =
+        performRequest(session, endpoint, payload, subscriptions, onSessionUpdated) { responseText, authenticated ->
+            validateRawResponse(responseText, authenticated, playlistEdit = endpoint == "browse/edit_playlist")
+        }
 
     private fun <T> performRequest(session: YouTubeSession?, endpoint: String, payload: JsonObject, subscriptions: Boolean,
-        decode: (String, Boolean) -> T): T {
+        onSessionUpdated: ((YouTubeSession) -> Unit)?, decode: (String, Boolean) -> T): T {
         require(endpoint in endpoints) { "不支持的 YouTube Music 操作" }
         validatePayload(endpoint, payload, subscriptions)
         val browseId = (payload["browseId"] as? JsonPrimitive)?.contentOrNull
@@ -170,28 +209,35 @@ internal object YouTubeMusicClient {
             if (it.delegatedSessionId.isNotEmpty()) builder.header("X-Goog-PageId", it.delegatedSessionId)
         }
         return client.newCall(builder.build()).execute().use { response ->
+            if (requestSession != null && onSessionUpdated != null) {
+                mergeResponseCookies(requestSession.cookie, response.headers("Set-Cookie"))?.let { cookie ->
+                    onSessionUpdated(requestSession.copy(cookie = cookie))
+                }
+            }
             if (response.code in setOf(401, 403)) throw IOException("YouTube 登录失效或没有访问权限，请重新登录")
             if (!response.isSuccessful) throw IOException("YouTube Music 请求失败（${response.code}）")
             decode(response.body?.string().orEmpty(), plan.authenticated)
         }
     }
 
-    private fun parseResponse(responseText: String, authenticated: Boolean): JsonObject {
+    private fun parseResponse(responseText: String, authenticated: Boolean, playlistEdit: Boolean = false): JsonObject {
         val result = runCatching { json.parseToJsonElement(responseText).jsonObject }
             .getOrElse { throw IOException("YouTube Music 返回了无法识别的数据") }
-        return validateResponse(result, authenticated)
+        return validateResponse(result, authenticated, playlistEdit)
     }
 
-    /** Validate the same errors as object callers without serializing the renderer tree again. */
-    internal fun validateRawResponse(responseText: String, authenticated: Boolean): String {
-        parseResponse(responseText, authenticated)
+    /** Validate raw responses without serializing the renderer tree again. */
+    internal fun validateRawResponse(responseText: String, authenticated: Boolean, playlistEdit: Boolean = false): String {
+        parseResponse(responseText, authenticated, playlistEdit)
         return responseText
     }
 
-    internal fun validateResponse(result: JsonObject, authenticated: Boolean): JsonObject {
+    internal fun validateResponse(result: JsonObject, authenticated: Boolean, playlistEdit: Boolean = false): JsonObject {
         val loggedOut = result["responseContext"]?.jsonObject?.get("mainAppWebResponseContext")
             ?.jsonObject?.get("loggedOut")?.jsonPrimitive?.booleanOrNull == true
         if (authenticated && loggedOut) throw IOException("YouTube 登录已失效，请重新登录")
+        // The playlist edit parser checks duplicate dialogs before interpreting STATUS_FAILED.
+        if (playlistEdit) return result
         val status = result["status"]?.jsonPrimitive?.contentOrNull
         val errorAlerts = findObjects(result, "alertRenderer").filter {
             (it["type"] as? JsonPrimitive)?.contentOrNull == "ERROR"
@@ -216,14 +262,15 @@ internal object YouTubeMusicClient {
     fun validate(session: YouTubeSession): YouTubeSession {
         require(session.cookie.length < 50_000 && !session.cookie.contains('\n') && !session.cookie.contains('\r'))
         require(session.authUser.matches(Regex("\\d{1,3}")))
-        val response = request(session, "account/account_menu", buildJsonObject {})
+        var validatedSession = session
+        val response = request(session, "account/account_menu", buildJsonObject {}) { validatedSession = it }
         val header = findObject(response, "activeAccountHeaderRenderer")
             ?: throw IOException("未能确认 YouTube Music 账号，请完成登录或选择正确的频道")
         fun text(value: JsonElement?): String? = value?.jsonObject?.let { obj ->
             obj["simpleText"]?.jsonPrimitive?.contentOrNull ?: obj["runs"]?.jsonArray?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
         }
         val photo = findObject(header, "accountPhoto")?.get("thumbnails")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-        return session.copy(account = YouTubeMusicAccount(UUID.randomUUID().toString(), text(header["accountName"]) ?: "YouTube Music 用户", text(header["channelHandle"]), photo))
+        return validatedSession.copy(account = YouTubeMusicAccount(UUID.randomUUID().toString(), text(header["accountName"]) ?: "YouTube Music 用户", text(header["channelHandle"]), photo))
     }
 
     fun importBrowserSession(input: String): YouTubeSession {

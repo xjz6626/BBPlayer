@@ -6,6 +6,7 @@ import type {
 	YouTubeCollectionItem,
 	YouTubeSongItem,
 } from '@/features/youtube/types'
+import log from '@/utils/log'
 
 export type YouTubeFavoriteBucket = 'vocaloid' | 'anime' | 'liked'
 
@@ -47,6 +48,7 @@ interface FavoriteDependencies {
 		playlist: YouTubeCollectionItem,
 	) => Promise<{ status: 'added' | 'duplicate' }>
 	likeYouTubeSong: (videoId: string, liked: boolean) => Promise<void>
+	delayMs?: number
 }
 
 export interface YouTubeQueueFavoriteResult {
@@ -55,7 +57,23 @@ export interface YouTubeQueueFavoriteResult {
 	likedAdded: number
 	duplicateCount: number
 	failedCount: number
+	failureReasons: string[]
 	createdPlaylists: string[]
+}
+
+function isTransientWriteError(error: Error) {
+	const { message } = error
+
+	if (
+		/permission|forbidden|unauthorized|not allowed|sign.?in|log.?in|validation|invalid|权限|无权|登录|无效|只读/i.test(
+			message,
+		)
+	)
+		return false
+
+	return /\b(?:429|5\d{2})\b|too many requests|network (?:error|request failed)|failed to fetch|unable to (?:resolve host|connect)|failed to connect|unknownhostexception|connectexception|sockettimeout(?:exception)?|socket closed|connection (?:reset|refused|closed|abort)|timed out|\btimeout\b|\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b/i.test(
+		message,
+	)
 }
 
 /** Dependencies keep routing testable; one failure never prevents later songs from being saved. */
@@ -69,25 +87,53 @@ export async function favoriteYouTubeQueueTracks(
 		likedAdded: 0,
 		duplicateCount: 0,
 		failedCount: 0,
+		failureReasons: [],
 		createdPlaylists: [],
 	}
 
-	let playlists: Promise<YouTubeCollectionItem[]> | undefined
-	const targets = new Map<string, Promise<YouTubeCollectionItem>>()
+	let playlists: YouTubeCollectionItem[] | undefined
+	const targets = new Map<YouTubeFavoriteBucket, YouTubeCollectionItem>()
+	const delayMs = deps.delayMs ?? 120
+	let hasWritten = false
+
+	async function write<T>(operation: () => Promise<T>) {
+		if (hasWritten && delayMs > 0)
+			await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+		hasWritten = true
+
+		try {
+			return await operation()
+		} catch (error) {
+			if (!(error instanceof Error) || !isTransientWriteError(error))
+				throw error
+
+			if (delayMs > 0)
+				await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+
+			return operation()
+		}
+	}
 
 	for (const track of new Map(
 		tracks.map((song) => [song.videoId, song]),
 	).values()) {
+		let bucket: YouTubeFavoriteBucket | null = null
+
 		try {
 			if (!/^[A-Za-z0-9_-]{11}$/.test(track.videoId))
 				throw new Error('无效的 YouTube 歌曲 ID')
 
-			// oxlint-disable-next-line no-await-in-loop -- Keep batches bounded and reuse each created playlist before continuing.
 			const tags = await deps.youtubeTagCache
 				.load(track.videoId)
-				.catch(() => undefined)
+				.catch((error) => {
+					log.warning(
+						'vv.queue.tags_load_failed',
+						{ 'youtube.video_id': track.videoId },
+						error,
+					)
+				})
 
-			const bucket = resolveYouTubeFavoriteBucket(
+			bucket = resolveYouTubeFavoriteBucket(
 				classifyVocalContent({
 					title: track.title,
 					artistName: track.artistName || tags?.author,
@@ -102,48 +148,66 @@ export async function favoriteYouTubeQueueTracks(
 			)
 
 			if (bucket === 'liked') {
-				// oxlint-disable-next-line no-await-in-loop
-				await deps.likeYouTubeSong(track.videoId, true)
+				await write(() => deps.likeYouTubeSong(track.videoId, true))
 				result.likedAdded++
 				continue
 			}
 
-			let target = targets.get(bucket)
+			let playlist = targets.get(bucket)
 
-			if (!target) {
-				playlists ??= deps.getEditableYouTubePlaylists()
-				target = playlists.then(async (available) => {
-					const found = findTargetYouTubePlaylist(available, bucket)
+			if (!playlist) {
+				playlists ??= await deps.getEditableYouTubePlaylists()
+				playlist = findTargetYouTubePlaylist(playlists, bucket)
 
-					if (found) return found
-
-					const created = await deps.createYouTubePlaylist({
+				if (!playlist) {
+					playlist = await deps.createYouTubePlaylist({
 						title: bucket,
 						privacyStatus: 'PRIVATE',
 					})
 
 					result.createdPlaylists.push(bucket)
+				}
 
-					return created
-				})
-				targets.set(bucket, target)
+				targets.set(bucket, playlist)
 			}
 
-			// oxlint-disable-next-line no-await-in-loop
-			const playlist = await target
-
 			// Inclusion from the picker is video-specific and must not be reused across a batch.
-			// oxlint-disable-next-line no-await-in-loop
-			const added = await deps.addSongToYouTubePlaylist(track, {
+			const target = {
 				...playlist,
 				containsSelectedVideos: undefined,
-			})
+			}
+
+			const added = await write(() =>
+				deps.addSongToYouTubePlaylist(track, target),
+			)
 
 			if (added.status === 'duplicate') result.duplicateCount++
 			else if (bucket === 'vocaloid') result.vocaloidAdded++
 			else result.animeAdded++
-		} catch {
+		} catch (error) {
 			result.failedCount++
+			log.warning(
+				'vv.queue.favorite_failed',
+				{
+					'youtube.video_id': track.videoId,
+					'vv.bucket': bucket,
+				},
+				error,
+			)
+
+			if (result.failureReasons.length < 3) {
+				const message = error instanceof Error ? error.message : '未知错误'
+
+				const reason =
+					message
+						.replace(/^.*Caused by:\s*/s, '')
+						.trim()
+						.replace(/\s+/g, ' ')
+						.slice(0, 120) || '未知错误'
+
+				if (!result.failureReasons.includes(reason))
+					result.failureReasons.push(reason)
+			}
 		}
 	}
 

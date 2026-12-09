@@ -3,7 +3,11 @@ import test from 'node:test'
 
 import { tsModuleLoader, plain } from '../../../test/loadTsModule.mjs'
 
-const load = tsModuleLoader()
+const warnings = []
+
+const load = tsModuleLoader({
+	'@/utils/log': { warning: (...args) => warnings.push(args) },
+})
 
 const {
 	favoriteYouTubeQueueTracks: favorite,
@@ -35,6 +39,7 @@ function dependencies(overrides = {}) {
 	return {
 		calls,
 		deps: {
+			delayMs: 0,
 			youtubeTagCache: {
 				load: async (id) => {
 					calls.loads.push(id)
@@ -153,6 +158,7 @@ test('deduplicates IDs, enriches metadata before classifying and creates each mi
 		likedAdded: 1,
 		duplicateCount: 0,
 		failedCount: 0,
+		failureReasons: [],
 		createdPlaylists: ['vocaloid', 'anime'],
 	})
 	assert.equal(calls.lists, 1)
@@ -211,7 +217,7 @@ test('liked-only queues do not fetch playlists, tag failures use title and indiv
 	assert.equal(calls.lists, 0)
 })
 
-test('failed playlist lookup or creation is not repeated and later liked songs still succeed', async () => {
+test('failed playlist lookup or creation is retried for subsequent tracks', async () => {
 	for (const listFailure of [true, false]) {
 		let lists = 0
 		let creates = 0
@@ -220,13 +226,16 @@ test('failed playlist lookup or creation is not repeated and later liked songs s
 			getEditableYouTubePlaylists: async () => {
 				lists++
 
-				if (listFailure) throw new Error('offline')
+				if (listFailure && lists === 1) throw new Error('offline')
 
 				return []
 			},
-			createYouTubePlaylist: async () => {
+			createYouTubePlaylist: async ({ title }) => {
 				creates++
-				throw new Error('forbidden')
+
+				if (!listFailure && creates === 1) throw new Error('forbidden')
+
+				return playlist(title)
 			},
 		})
 
@@ -235,11 +244,93 @@ test('failed playlist lookup or creation is not repeated and later liked songs s
 			deps,
 		)
 
-		assert.equal(result.failedCount, 2)
+		assert.equal(result.failedCount, 1)
+		assert.equal(result.vocaloidAdded, 1)
 		assert.equal(result.likedAdded, 1)
-		assert.equal(lists, 1)
-		assert.equal(creates, listFailure ? 0 : 1)
+		assert.deepEqual(plain(result.failureReasons), [
+			listFailure ? 'offline' : 'forbidden',
+		])
+		assert.equal(lists, listFailure ? 2 : 1)
+		assert.equal(creates, listFailure ? 1 : 2)
 	}
+})
+
+test('logs each failed track and keeps the first three distinct failure reasons', async () => {
+	const firstWarning = warnings.length
+	const tracks = [song(1), song(2), song(3), song(4), song(5)]
+
+	const errors = [
+		new Error('请先登录 YouTube Music'),
+		new Error('请先登录 YouTube Music'),
+		new Error('missing permission'),
+		new Error('invalid video ID'),
+		new Error('validation error'),
+	]
+
+	let writes = 0
+
+	const { deps } = dependencies({
+		likeYouTubeSong: async () => {
+			throw errors[writes++]
+		},
+	})
+
+	const result = await favorite(tracks, deps)
+	assert.equal(writes, tracks.length)
+	assert.equal(result.failedCount, tracks.length)
+	assert.deepEqual(plain(result.failureReasons), [
+		errors[0].message,
+		errors[2].message,
+		errors[3].message,
+	])
+	assert.deepEqual(
+		warnings
+			.slice(firstWarning)
+			.map(([event, attributes, error]) => [
+				event,
+				attributes['youtube.video_id'],
+				attributes['vv.bucket'],
+				error,
+			]),
+		tracks.map((track, index) => [
+			'vv.queue.favorite_failed',
+			track.videoId,
+			'liked',
+			errors[index],
+		]),
+	)
+})
+
+test('retries a transient like or playlist write once', async () => {
+	let likes = 0
+	let adds = 0
+
+	const { deps } = dependencies({
+		likeYouTubeSong: async () => {
+			if (++likes === 1) throw new Error('Network request failed')
+		},
+		addSongToYouTubePlaylist: async () => {
+			if (++adds === 1) throw new Error('YouTube Music 请求失败（429）')
+
+			if (adds > 2) throw new Error('YouTube Music 请求失败（503）')
+
+			return { status: 'added' }
+		},
+	})
+
+	const result = await favorite(
+		[song(1), song(2, 'Miku'), song(3, 'KAFU')],
+		deps,
+	)
+
+	assert.equal(likes, 2)
+	assert.equal(adds, 4)
+	assert.equal(result.likedAdded, 1)
+	assert.equal(result.vocaloidAdded, 1)
+	assert.equal(result.failedCount, 1)
+	assert.deepEqual(plain(result.failureReasons), [
+		'YouTube Music 请求失败（503）',
+	])
 })
 
 test('empty input and invalid IDs cannot perform mutations', async () => {

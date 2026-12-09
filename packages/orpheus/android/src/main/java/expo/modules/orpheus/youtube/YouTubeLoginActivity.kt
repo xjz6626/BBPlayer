@@ -19,7 +19,8 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
 class YouTubeLoginContract : AppContextActivityResultContract<String, Boolean> {
-    override fun createIntent(context: Context, input: String) = Intent(context, YouTubeLoginActivity::class.java)
+    override fun createIntent(context: Context, input: String) =
+        Intent(context, YouTubeLoginActivity::class.java).putExtra("mode", input)
     override fun parseResult(input: String, resultCode: Int, intent: Intent?) = resultCode == Activity.RESULT_OK
 }
 
@@ -29,10 +30,12 @@ class YouTubeLoginActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var finishButton: Button
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var attemptedAutoRefresh = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val refresh = intent.getStringExtra("mode") == "refresh"
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         layout.setOnApplyWindowInsetsListener { view, insets ->
             view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom); insets
@@ -51,14 +54,20 @@ class YouTubeLoginActivity : Activity() {
             settings.allowContentAccess = false
             settings.javaScriptCanOpenWindowsAutomatically = false
             CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val uri = request.url
                     return uri.scheme != "https" || !trustedHost(uri.host.orEmpty())
                 }
                 override fun onPageFinished(view: WebView, url: String?) {
+                    if (!finishButton.isEnabled) return
                     status.text = "Google 登录 · ${url?.let(Uri::parse)?.host.orEmpty()}\n登录后进入 YouTube Music，确认所选频道，再点击完成登录。若 Google 不允许内嵌登录，可取消后导入浏览器会话。"
+                    if (refresh && !attemptedAutoRefresh && isMusicPage(url) && isMusicPage(view.url) &&
+                        YouTubeMusicClient.authCookie(CookieManager.getInstance().getCookie(MUSIC).orEmpty()) != null) {
+                        attemptedAutoRefresh = true
+                        finishLogin()
+                    }
                 }
             }
         }
@@ -66,11 +75,11 @@ class YouTubeLoginActivity : Activity() {
         layout.addView(buttons)
         layout.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(layout)
-        web.loadUrl("https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com")
+        web.loadUrl(if (refresh) MUSIC else "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com")
     }
 
     private fun finishLogin() {
-        if (Uri.parse(web.url.orEmpty()).let { it.scheme != "https" || it.host != "music.youtube.com" }) {
+        if (!isMusicPage(web.url)) {
             status.text = "请先完成 Google 登录，并进入 YouTube Music 页面"; return
         }
         finishButton.isEnabled = false
@@ -81,9 +90,14 @@ class YouTubeLoginActivity : Activity() {
                     fun field(name: String) = config[name]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val cookie = CookieManager.getInstance().getCookie(MUSIC).orEmpty()
                     val session = YouTubeSession(cookie, field("visitorData"), field("authUser"), field("delegatedSessionId"), field("clientVersion"))
-                    withContext(Dispatchers.IO) { YouTubeAccountStore(this@YouTubeLoginActivity).save(YouTubeMusicClient.validate(session)) }
+                    withContext(Dispatchers.IO) {
+                        YouTubeAccountStore(this@YouTubeLoginActivity).save(YouTubeMusicClient.validate(session))
+                        YouTubeMusicClient.resetConnections()
+                    }
                     CookieManager.getInstance().flush()
                     setResult(RESULT_OK); finish()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     status.text = "未能确认登录，请检查网络并确认已进入 YouTube Music。也可以取消后导入浏览器会话。"
                     finishButton.isEnabled = true
@@ -97,6 +111,7 @@ class YouTubeLoginActivity : Activity() {
     override fun onDestroy() { scope.cancel(); web.stopLoading(); web.destroy(); super.onDestroy() }
     companion object {
         private const val MUSIC = "https://music.youtube.com"
+        private fun isMusicPage(url: String?) = Uri.parse(url.orEmpty()).let { it.scheme == "https" && it.host == "music.youtube.com" }
         private fun trustedHost(host: String) = host == "youtube.com" || host.endsWith(".youtube.com") || host == "google.com" || host.endsWith(".google.com")
     }
 }

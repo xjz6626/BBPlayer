@@ -9,6 +9,36 @@ import org.junit.Test
 
 class YouTubeMusicClientTest {
     @Test
+    fun mergeResponseCookiesRotatesAndAppendsInOrder() {
+        assertEquals(
+            "SAPISID=keep; __Secure-1PSIDTS=new=value; SIDCC=new; YSC=added",
+            mergeResponseCookies(
+                "SAPISID=keep; __Secure-1PSIDTS=old; SIDCC=old",
+                listOf("SIDCC=new; Path=/; Secure", "__Secure-1PSIDTS=new=value; HttpOnly", "YSC=added; Path=/"),
+            ),
+        )
+    }
+
+    @Test
+    fun mergeResponseCookiesKeepsCoreCookiesWhenResponseDeletesThem() {
+        assertEquals(
+            "SAPISID=keep; __Secure-3PAPISID=keep; SIDCC=keep; YSC=added",
+            mergeResponseCookies(
+                "SAPISID=keep; __Secure-3PAPISID=keep; SIDCC=keep",
+                listOf("SAPISID=clear; max-age = 0", "__Secure-3PAPISID=; Path=/", "SIDCC=deleted", "YSC=added"),
+            ),
+        )
+    }
+
+    @Test
+    fun mergeResponseCookiesReturnsNullWhenValuesAreUnchanged() {
+        val cookie = "SAPISID=keep; SIDCC=same"
+        assertNull(mergeResponseCookies(cookie, emptyList()))
+        assertNull(mergeResponseCookies(cookie, listOf("SIDCC=same; Secure", "SAPISID=; Max-Age=0")))
+        assertNull(mergeResponseCookies(cookie, listOf("SIDCC=new", "SIDCC=same")))
+    }
+
+    @Test
     fun virtualRoutesAlwaysUsePublicClientPlansAndBodyContinuations() {
         val session = YouTubeSession("SAPISID=example", "visitor", "2", "delegated", "custom")
         listOf("web/next", "lyrics/next", "lyrics/browse").forEach { endpoint ->
@@ -263,6 +293,17 @@ class YouTubeMusicClientTest {
             val error = assertThrows(IOException::class.java) { YouTubeMusicClient.validateRawResponse(text, true) }
             assertEquals(expected, error.message)
             assertFalse(error.message.orEmpty().contains("secret"))
+        }
+    }
+
+    @Test
+    fun rawPlaylistEditsPreserveFailedDuplicateDialogsAndValidateAuthentication() {
+        val duplicate = """{"status":"STATUS_FAILED","actions":[{"confirmDialogRenderer":{"dialogMessages":[{"runs":[{"text":"此视频已添加到该播放列表中"}]}]}}]}"""
+        assertSame(duplicate, YouTubeMusicClient.validateRawResponse(duplicate, true, playlistEdit = true))
+
+        val loggedOut = """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"""
+        assertThrows(IOException::class.java) {
+            YouTubeMusicClient.validateRawResponse(loggedOut, true, playlistEdit = true)
         }
     }
 

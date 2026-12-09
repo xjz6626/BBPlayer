@@ -44,6 +44,22 @@ internal class YouTubeAccountStore(context: Context) {
         catch (error: Exception) { file.failWrite(output); throw error }
     }
 
+    fun updateCookies(requestSession: YouTubeSession, updatedCookie: String) = synchronized(lock) {
+        val stored = read() ?: return@synchronized
+        if (stored.account?.revision != requestSession.account?.revision) return@synchronized
+
+        // Keep rotations already saved by concurrent responses to the same session.
+        val requested = parseCookieHeader(requestSession.cookie)
+        val current = parseCookieHeader(stored.cookie)
+        val changes = parseCookieHeader(updatedCookie).filter { (name, value) ->
+            requested[name] != value && current[name] == requested[name]
+        }
+        if (changes.isNotEmpty()) {
+            val cookie = (current + changes).entries.joinToString("; ") { (name, value) -> "$name=$value" }
+            save(stored.copy(cookie = cookie))
+        }
+    }
+
     fun clear() = synchronized(lock) { file.delete() }
 
     companion object { private val lock = Any() }

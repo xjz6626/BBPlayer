@@ -106,6 +106,8 @@ object YouTubeRepository {
     // cannot lend each other an unrelated User-Agent.
     private val extractionUserAgents = ThreadLocal<MutableMap<String, String>>()
 
+    internal fun resetConnections() = client.connectionPool.evictAll()
+
     private val initialized by lazy {
         NewPipe.init(object : Downloader() {
             override fun execute(request: Request): Response {

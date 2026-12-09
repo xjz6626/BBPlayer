@@ -53,6 +53,7 @@ import { queryClient } from '@/lib/config/queryClient'
 import { clearPlaybackQueue } from '@/lib/player/playbackSession'
 import { toastAndLogError } from '@/utils/error-handling'
 import * as Haptics from '@/utils/haptics'
+import log from '@/utils/log'
 import { resolveTrackCover } from '@/utils/trackCover'
 
 const CLEAR_QUEUE_ICON = Icon.select({
@@ -400,7 +401,8 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 						summary.push(
 							`B 站「${result.folderTitle}」新增 ${result.successCount}，重复 ${result.alreadyFavoriteCount}，失败 ${result.failedCount}`,
 						)
-					} catch {
+					} catch (error) {
+						log.warning('vv.queue.bilibili_favorite_failed', {}, error)
 						summary.push('B 站收藏失败')
 					}
 				}
@@ -417,8 +419,13 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 						likeYouTubeSong,
 					})
 
+					const failureReason =
+						result.failedCount > 0 && result.failureReasons[0]
+
+					const failures = `失败 ${result.failedCount}${failureReason ? `（${failureReason}）` : ''}`
+
 					summary.push(
-						`YTM vocaloid ${result.vocaloidAdded}，anime ${result.animeAdded}，喜欢 ${result.likedAdded}，重复 ${result.duplicateCount}，失败 ${result.failedCount}`,
+						`YTM vocaloid ${result.vocaloidAdded}，anime ${result.animeAdded}，喜欢 ${result.likedAdded}，重复 ${result.duplicateCount}，${failures}`,
 					)
 				}
 			}

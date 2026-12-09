@@ -633,19 +633,25 @@ class ExpoOrpheusModule : Module() {
             }
         }
 
-        AsyncFunction("loginYouTubeMusic") Coroutine { -> youtubeLoginLauncher.launch("") }
+        AsyncFunction("loginYouTubeMusic") Coroutine { -> youtubeLoginLauncher.launch("login") }
+
+        AsyncFunction("refreshYouTubeMusicSession") Coroutine { -> youtubeLoginLauncher.launch("refresh") }
 
         AsyncFunction("importYouTubeMusicSessionJson") Coroutine { input: String ->
             val context = requireNotNull(cachedAppContext)
             withContext(Dispatchers.IO) {
                 try { YouTubeAccountStore(context).save(YouTubeMusicClient.importBrowserSession(input)) }
                 catch (_: Exception) { throw IOException("会话文件无效、登录已过期或网络不可用，请重新导出后重试") }
+                YouTubeMusicClient.resetConnections()
             }
         }
 
         AsyncFunction("logoutYouTubeMusic") Coroutine { ->
             val context = requireNotNull(cachedAppContext)
-            withContext(Dispatchers.IO) { YouTubeAccountStore(context).clear() }
+            withContext(Dispatchers.IO) {
+                YouTubeAccountStore(context).clear()
+                YouTubeMusicClient.resetConnections()
+            }
             withContext(Dispatchers.Main) {
                 val manager = android.webkit.CookieManager.getInstance()
                 listOf("music.youtube.com", "www.youtube.com", "youtube.com", "accounts.google.com", "www.google.com", "google.com").forEach { host ->
@@ -668,7 +674,11 @@ class ExpoOrpheusModule : Module() {
             withContext(Dispatchers.IO) {
                 require(body.length < 100_000)
                 val payload = YouTubeMusicClient.json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
-                YouTubeMusicClient.requestRawJson(YouTubeAccountStore(context).read(), endpoint, payload, subscriptions)
+                val store = YouTubeAccountStore(context)
+                val session = store.read()
+                YouTubeMusicClient.requestRawJson(session, endpoint, payload, subscriptions) { updated ->
+                    store.updateCookies(requireNotNull(session), updated.cookie)
+                }
             }
         }
 
@@ -1015,9 +1025,10 @@ class ExpoOrpheusModule : Module() {
                         currentPlayer.addMediaItem(insertPhysical, mediaItem)
                         service.shuffleManager.repositionAsNext(insertPhysical)
                     } else {
-                        val targetIndex = currentPlayer.currentMediaItemIndex + 1
-                        val safeTargetIndex = targetIndex.coerceAtMost(currentPlayer.mediaItemCount)
-                        currentPlayer.moveMediaItem(existingIndex, safeTargetIndex)
+                        val currentIndex = currentPlayer.currentMediaItemIndex
+                        // Removing an earlier item shifts the current item one slot to the left.
+                        val targetIndex = if (existingIndex < currentIndex) currentIndex else currentIndex + 1
+                        currentPlayer.moveMediaItem(existingIndex, targetIndex)
                     }
                 } else {
                     val targetIndex = currentPlayer.currentMediaItemIndex + 1

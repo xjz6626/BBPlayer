@@ -8,7 +8,10 @@ import { useCallback, useState } from 'react'
 import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import {
 	Appbar,
+	Dialog,
 	Icon,
+	Portal,
+	RadioButton,
 	Text,
 	TouchableRipple,
 	useTheme,
@@ -22,6 +25,7 @@ import {
 	formatAudioQualityLabel,
 	getAudioQualityOption,
 } from '@/constants/audioQuality'
+import { RADIO_QUEUE_LENGTH_OPTIONS } from '@/constants/radioQueueLength'
 import {
 	findPresetDisplayName,
 	parseCustomPresetsJson,
@@ -30,6 +34,7 @@ import useCurrentTrack from '@/hooks/player/useCurrentTrack'
 import usePreferredAudioQuality from '@/hooks/player/usePreferredAudioQuality'
 import useAppStore from '@/hooks/stores/useAppStore'
 import { useModalStore } from '@/hooks/stores/useModalStore'
+import { useDialogHorizontalMargin } from '@/hooks/ui/useResponsiveLayout'
 import { LIST_ITEM_BORDER_RADIUS } from '@/theme/dimensions'
 import { toastAndLogError } from '@/utils/error-handling'
 
@@ -43,6 +48,13 @@ export default function PlaybackSettingsPage() {
 	const allowSimultaneousPlayback = useAppStore(
 		(state) => state.settings.allowSimultaneousPlayback,
 	)
+
+	const radioQueueLength = useAppStore(
+		(state) => state.settings.radioQueueLength,
+	)
+
+	const [radioQueueLengthVisible, setRadioQueueLengthVisible] = useState(false)
+	const dialogMargin = useDialogHorizontalMargin()
 
 	const openModal = useModalStore((state) => state.open)
 	const canConfigureAudioQuality = Platform.OS === 'android'
@@ -218,6 +230,24 @@ export default function PlaybackSettingsPage() {
 						}}
 					/>
 				</View>
+				<TouchableRipple
+					testID='playback-radio-queue-length'
+					accessibilityRole='button'
+					borderless
+					style={styles.navigationRow}
+					onPress={() => setRadioQueueLengthVisible(true)}
+				>
+					<View style={styles.navigationRowContent}>
+						<Text>漫游队列长度</Text>
+						<View style={styles.navigationRowValue}>
+							<Text variant='labelLarge'>{radioQueueLength} 首</Text>
+							<Icon
+								source='chevron-right'
+								size={20}
+							/>
+						</View>
+					</View>
+				</TouchableRipple>
 
 				<SettingsSectionTitle title='启动时行为' />
 				<View style={styles.settingRow}>
@@ -256,6 +286,34 @@ export default function PlaybackSettingsPage() {
 					/>
 				</View>
 			</ScrollView>
+			<Portal>
+				<Dialog
+					visible={radioQueueLengthVisible}
+					onDismiss={() => setRadioQueueLengthVisible(false)}
+					style={{ marginHorizontal: dialogMargin }}
+				>
+					<Dialog.Title>漫游队列长度</Dialog.Title>
+					<Dialog.ScrollArea>
+						<ScrollView>
+							<RadioButton.Group
+								value={String(radioQueueLength)}
+								onValueChange={(value) => {
+									setSettings({ radioQueueLength: Number(value) })
+									setRadioQueueLengthVisible(false)
+								}}
+							>
+								{RADIO_QUEUE_LENGTH_OPTIONS.map((length) => (
+									<RadioButton.Item
+										key={length}
+										label={`${length} 首`}
+										value={String(length)}
+									/>
+								))}
+							</RadioButton.Group>
+						</ScrollView>
+					</Dialog.ScrollArea>
+				</Dialog>
+			</Portal>
 		</View>
 	)
 }

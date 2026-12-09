@@ -7,6 +7,10 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 
 import { alert } from '@/components/modals/AlertModal'
+import {
+	DEFAULT_RADIO_QUEUE_LENGTH,
+	normalizeRadioQueueLength,
+} from '@/constants/radioQueueLength'
 import { expoDb } from '@/lib/db/db'
 import type { AppState, Settings } from '@/types/core/appStore'
 import type { StorageKey } from '@/types/storage'
@@ -147,6 +151,7 @@ export const useAppStore = create<AppState>()(
 					downloadMaxParallelTasks: 1,
 					enableMinimalistMode: false,
 					allowSimultaneousPlayback: false,
+					radioQueueLength: DEFAULT_RADIO_QUEUE_LENGTH,
 					expandMultiPageOnSync: null,
 					hideStarPrompt: false,
 				},
@@ -355,10 +360,10 @@ export const useAppStore = create<AppState>()(
 
 					// @ts-expect-error -- handling migration of old keys
 					// oxlint-disable-next-line @typescript-eslint/no-unsafe-assignment
-					const oldSentry = typedPersistedState.settings.enableSentryReport
+					const oldSentry = typedPersistedState.settings?.enableSentryReport
 					// @ts-expect-error -- handling migration of old keys
 					// oxlint-disable-next-line @typescript-eslint/no-unsafe-assignment
-					const oldAnalytics = typedPersistedState.settings.enableAnalytics
+					const oldAnalytics = typedPersistedState.settings?.enableAnalytics
 
 					const mergedState = {
 						...currentState,
@@ -366,6 +371,9 @@ export const useAppStore = create<AppState>()(
 						settings: {
 							...currentState.settings,
 							...typedPersistedState.settings,
+							radioQueueLength: normalizeRadioQueueLength(
+								typedPersistedState.settings?.radioQueueLength,
+							),
 						},
 					}
 

@@ -21,6 +21,39 @@ export const EMPTY_TASTE_PROFILE: LocalTasteProfile = {
 	recentYouTubeSeeds: [],
 }
 
+async function loadStoredSeeds(seedIds: number[]) {
+	if (!seedIds.length) return []
+
+	const stored = await db.query.tracks.findMany({
+		where: inArray(tracks.id, seedIds),
+		with: { artist: true, bilibiliMetadata: true, localMetadata: true },
+	})
+
+	const byId = new Map(stored.map((item) => [item.id, item]))
+
+	return seedIds.flatMap((id) => {
+		const track = trackService.formatTrack(byId.get(id))
+
+		return track ? [track] : []
+	})
+}
+
+export async function getAllTimeRadioHistorySeeds(
+	source: 'bilibili' | 'youtube',
+	maxTracks = 80,
+) {
+	const history = await db
+		.select({ trackId: tracks.id })
+		.from(playHistory)
+		.innerJoin(tracks, eq(playHistory.trackId, tracks.id))
+		.where(and(eq(tracks.source, source), gt(playHistory.durationPlayed, 0)))
+		.groupBy(tracks.id)
+		.orderBy(desc(max(playHistory.startTime)), desc(tracks.id))
+		.limit(maxTracks)
+
+	return loadStoredSeeds(history.map(({ trackId }) => trackId))
+}
+
 export async function getLocalTasteProfile(): Promise<LocalTasteProfile> {
 	const since = Date.now() - 30 * 24 * 60 * 60 * 1000
 
@@ -83,20 +116,9 @@ export async function getLocalTasteProfile(): Promise<LocalTasteProfile> {
 		return seedCount < 10
 	})
 
-	const seedIds = seeds.map((item) => item.trackId)
-
-	if (seedIds.length === 0) return profile
-
-	const stored = await db.query.tracks.findMany({
-		where: inArray(tracks.id, seedIds),
-		with: { artist: true, bilibiliMetadata: true, localMetadata: true },
-	})
-
-	const byId = new Map(stored.map((item) => [item.id, item]))
-
-	for (const item of seeds) {
-		const track = trackService.formatTrack(byId.get(item.trackId))
-
+	for (const track of await loadStoredSeeds(
+		seeds.map(({ trackId }) => trackId),
+	)) {
 		if (track?.source === 'bilibili' && profile.recentBilibiliSeeds.length < 5)
 			profile.recentBilibiliSeeds.push(track)
 

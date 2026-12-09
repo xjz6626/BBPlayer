@@ -325,6 +325,7 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 	): Promise<string>
 	getYouTubeMusicAccountJson(): Promise<string>
 	loginYouTubeMusic(): Promise<boolean>
+	refreshYouTubeMusicSession(): Promise<boolean>
 	importYouTubeMusicSessionJson(input: string): Promise<void>
 	logoutYouTubeMusic(): Promise<void>
 	requestYouTubeMusicJson(
