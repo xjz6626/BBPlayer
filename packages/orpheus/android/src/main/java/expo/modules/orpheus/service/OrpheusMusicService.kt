@@ -213,6 +213,7 @@ class OrpheusMusicService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        YouTubeRepository.initialize(applicationContext)
         TrackAudioEffectStorage.initialize(this)
         instance = this
         NativeLog.info(LogTags.SERVICE, "player.service.created")
@@ -703,6 +704,8 @@ class OrpheusMusicService : MediaLibraryService() {
 
     override fun onDestroy() {
         clearPlaybackRecovery()
+        sleepTimerManager?.cancel()
+        sleepTimerManager = null
         trackAudioEffectManager.release()
         NativeLog.info(LogTags.SERVICE, "player.service.destroyed")
         PlaybackTracer.onServiceDestroyed()
@@ -1324,8 +1327,9 @@ class OrpheusMusicService : MediaLibraryService() {
     private fun saveCurrentQueue() {
         val player = player ?: return
         val queue = List(player.mediaItemCount) { i -> player.getMediaItemAt(i) }
-        if (queue.isNotEmpty()) {
-            GeneralStorage.saveQueue(queue)
+        GeneralStorage.saveQueue(queue)
+        if (queue.isEmpty()) {
+            GeneralStorage.savePosition(0, 0L)
         }
     }
 

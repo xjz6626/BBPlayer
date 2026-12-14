@@ -9,7 +9,9 @@ import { immer } from 'zustand/middleware/immer'
 import { alert } from '@/components/modals/AlertModal'
 import {
 	DEFAULT_RADIO_QUEUE_LENGTH,
+	DEFAULT_TRACK_RADIO_QUEUE_LENGTH,
 	normalizeRadioQueueLength,
+	normalizeTrackRadioQueueLength,
 } from '@/constants/radioQueueLength'
 import { expoDb } from '@/lib/db/db'
 import type { AppState, Settings } from '@/types/core/appStore'
@@ -152,6 +154,7 @@ export const useAppStore = create<AppState>()(
 					enableMinimalistMode: false,
 					allowSimultaneousPlayback: false,
 					radioQueueLength: DEFAULT_RADIO_QUEUE_LENGTH,
+					trackRadioQueueLength: DEFAULT_TRACK_RADIO_QUEUE_LENGTH,
 					expandMultiPageOnSync: null,
 					hideStarPrompt: false,
 				},
@@ -373,6 +376,9 @@ export const useAppStore = create<AppState>()(
 							...typedPersistedState.settings,
 							radioQueueLength: normalizeRadioQueueLength(
 								typedPersistedState.settings?.radioQueueLength,
+							),
+							trackRadioQueueLength: normalizeTrackRadioQueueLength(
+								typedPersistedState.settings?.trackRadioQueueLength,
 							),
 						},
 					}

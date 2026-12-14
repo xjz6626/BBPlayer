@@ -14,6 +14,7 @@ import {
 	parseCreatedPlaylistId,
 	parsePlaylistEditResult,
 	parseYouTubeBrowsePage,
+	parseYouTubePlaylistMembershipPage,
 	parseYouTubeRadioPage,
 	parseYouTubeSearchPage,
 	PlaylistDedupeOptionError,
@@ -183,6 +184,30 @@ export async function getEditableYouTubePlaylists(
 	} while (continuation)
 
 	return [...playlists.values()]
+}
+
+export async function getYouTubePlaylistVideoIds(
+	browseId: string,
+): Promise<Set<string>> {
+	const videoIds = new Set<string>()
+	const tokens = new Set<string>()
+	let continuation: string | null = null
+
+	do {
+		const page = parseYouTubePlaylistMembershipPage(
+			await request('browse', continuation ? { continuation } : { browseId }),
+		)
+
+		for (const videoId of page.videoIds) videoIds.add(videoId)
+		continuation = page.continuation
+
+		if (continuation && tokens.has(continuation))
+			throw new Error('YouTube Music 歌单分页重复，请刷新重试')
+
+		if (continuation) tokens.add(continuation)
+	} while (continuation)
+
+	return videoIds
 }
 
 export async function addSongToYouTubePlaylist(

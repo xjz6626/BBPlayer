@@ -1,5 +1,6 @@
 package expo.modules.orpheus.youtube
 
+import android.content.Context
 import androidx.media3.common.C
 import java.io.IOException
 import java.net.URI
@@ -26,6 +27,8 @@ import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import timber.log.Timber
 
 @Serializable
 data class YouTubeSong(
@@ -105,6 +108,12 @@ object YouTubeRepository {
     // Extraction is synchronous. Scope observations to this extraction so concurrent clients/videos
     // cannot lend each other an unrelated User-Agent.
     private val extractionUserAgents = ThreadLocal<MutableMap<String, String>>()
+    private val authenticatedSession = ThreadLocal<YouTubeSession>()
+    @Volatile private var accountStore: YouTubeAccountStore? = null
+
+    internal fun initialize(context: Context) {
+        accountStore = YouTubeAccountStore(context.applicationContext)
+    }
 
     internal fun resetConnections() = client.connectionPool.evictAll()
 
@@ -117,6 +126,8 @@ object YouTubeRepository {
                     builder.removeHeader(name)
                     values.forEach { builder.addHeader(name, it) }
                 }
+                authenticatedRequestHeaders(request, authenticatedSession.get())
+                    .forEach { (name, value) -> builder.header(name, value) }
                 captureUserAgent(request)
                 val body = request.dataToSend()?.toRequestBody()
                     ?: if (request.httpMethod() in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody() else null
@@ -192,9 +203,34 @@ object YouTubeRepository {
     private fun extractAudio(videoId: String): YouTubeAudio {
         check(initialized)
         val agents = mutableMapOf<String, String>()
+        var authenticatedFallback = false
         extractionUserAgents.set(agents)
         val info = try {
-            StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            try {
+                StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            } catch (error: Exception) {
+                if (!error.hasSignInConfirmNotBotCause()) throw error
+                Timber.i("YouTube anonymous extraction hit bot confirmation video=%s", videoId)
+                val session = accountStore?.read()?.takeIf { YouTubeMusicClient.authCookie(it.cookie) != null }
+                if (session == null) {
+                    Timber.w("YouTube authenticated fallback unavailable video=%s", videoId)
+                    throw IOException(botConfirmationMessage(loggedIn = false), error)
+                }
+                authenticatedSession.set(session)
+                try {
+                    StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+                        .also { authenticatedFallback = true }
+                } catch (fallbackError: Exception) {
+                    if (fallbackError.hasSignInConfirmNotBotCause()) {
+                        Timber.w("YouTube authenticated fallback hit bot confirmation video=%s", videoId)
+                        throw IOException(botConfirmationMessage(loggedIn = true), fallbackError)
+                    }
+                    Timber.w(fallbackError, "YouTube authenticated fallback failed video=%s", videoId)
+                    throw fallbackError
+                } finally {
+                    authenticatedSession.remove()
+                }
+            }
         } finally {
             extractionUserAgents.remove()
         }
@@ -203,9 +239,52 @@ object YouTubeRepository {
             .ifEmpty { streams }
             .maxByOrNull { it.averageBitrate } ?: throw IOException("这首歌曲暂无可播放的音轨")
         val streamClient = stream.content.toHttpUrlOrNull()?.queryParameter("c")?.uppercase(java.util.Locale.ROOT)
+        if (authenticatedFallback) {
+            Timber.i("YouTube authenticated fallback succeeded video=%s c=%s", videoId, streamClient ?: "unknown")
+        }
         return YouTubeAudio(stream.content, "${stream.id}:${stream.audioTrackId.orEmpty()}",
             stream.codec ?: stream.format?.name, stream.averageBitrate.toLong() * 1000,
             resolveContentLength(stream.content, stream.itagItem?.contentLength),
             resolvePlaybackHeaders(stream.content, agents[streamClient]))
+    }
+}
+
+internal fun Throwable.hasSignInConfirmNotBotCause(): Boolean {
+    var current: Throwable? = this
+    while (current != null) {
+        if (current is SignInConfirmNotBotException) return true
+        current = current.cause
+    }
+    return false
+}
+
+internal fun botConfirmationMessage(loggedIn: Boolean): String = if (loggedIn) {
+    "当前代理节点 IP 触发 YouTube 风控，请切换代理节点"
+} else {
+    "当前代理节点 IP 触发 YouTube 风控，请切换代理节点或登录 YouTube Music"
+}
+
+internal fun authenticatedRequestHeaders(request: Request, session: YouTubeSession?): Map<String, String> {
+    if (session == null || YouTubeMusicClient.authCookie(session.cookie) == null) return emptyMap()
+    val url = request.url().toHttpUrlOrNull() ?: return emptyMap()
+    if (url.host !in setOf("youtube.com", "www.youtube.com", "music.youtube.com")) return emptyMap()
+    val innertube = url.encodedPath.startsWith("/youtubei/")
+    if (innertube) {
+        val clientName = request.dataToSend()?.toString(Charsets.UTF_8)?.let { body ->
+            runCatching {
+                YouTubeMusicClient.json.parseToJsonElement(body).jsonObject["context"]
+                    ?.jsonObject?.get("client")?.jsonObject?.get("clientName")?.jsonPrimitive?.content
+            }.getOrNull()
+        } ?: request.headers().entries.firstOrNull { it.key.equals("X-Youtube-Client-Name", true) }
+            ?.value?.firstOrNull()?.let { if (it == "1") "WEB" else it }
+        if (clientName != "WEB") return emptyMap()
+    }
+    val origin = "https://${url.host}"
+    return buildMap {
+        put("Cookie", session.cookie)
+        put("Authorization", YouTubeMusicClient.authorization(session.cookie, origin))
+        put("X-Origin", origin)
+        put("X-Goog-AuthUser", session.authUser)
+        session.visitorData.takeIf { it.isNotEmpty() }?.let { put("X-Goog-Visitor-Id", it) }
     }
 }

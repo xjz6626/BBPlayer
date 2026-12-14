@@ -530,6 +530,8 @@ object DownloadUtil {
                         .build()
                 } catch (e: StreamMismatchException) {
                     throw e
+                } catch (e: IOException) {
+                    throw e
                 } catch (e: Exception) {
                     throw IOException("YouTube 音频解析失败：${e.message}", e)
                 }

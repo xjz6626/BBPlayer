@@ -6,9 +6,8 @@ import { drizzle } from 'drizzle-orm/sqlite-proxy'
 
 import { plain, tsModuleLoader } from '../../../test/loadTsModule.mjs'
 
-const { normalizeRadioQueueLength } = tsModuleLoader()(
-	'constants/radioQueueLength.ts',
-)
+const { normalizeRadioQueueLength, normalizeTrackRadioQueueLength } =
+	tsModuleLoader()('constants/radioQueueLength.ts')
 
 test('radio queue length accepts presets and defaults missing or invalid values to 20', () => {
 	for (const length of [10, 20, 30, 40, 50]) {
@@ -20,11 +19,21 @@ test('radio queue length accepts presets and defaults missing or invalid values 
 	}
 })
 
-test('settings hydration preserves a saved preset and defaults older or invalid values', () => {
-	for (const [saved, expected] of [
-		[undefined, 20],
-		[15, 20],
-		[40, 40],
+test('track radio queue length accepts integers 1 through 10 and defaults invalid values to 5', () => {
+	for (let length = 1; length <= 10; length++) {
+		assert.equal(normalizeTrackRadioQueueLength(length), length)
+	}
+
+	for (const value of [0, 11, 2.5, undefined]) {
+		assert.equal(normalizeTrackRadioQueueLength(value), 5)
+	}
+})
+
+test('settings hydration preserves saved queue lengths and defaults older or invalid values', () => {
+	for (const [saved, trackSaved, expected, trackExpected] of [
+		[undefined, undefined, 20, 5],
+		[15, 11, 20, 5],
+		[40, 4, 40, 4],
 	]) {
 		const load = tsModuleLoader({
 			'@bbplayer/orpheus': {},
@@ -36,7 +45,12 @@ test('settings hydration preserves a saved preset and defaults older or invalid 
 				zustandStorage: {
 					getItem: () =>
 						JSON.stringify({
-							state: { settings: { radioQueueLength: saved } },
+							state: {
+								settings: {
+									radioQueueLength: saved,
+									trackRadioQueueLength: trackSaved,
+								},
+							},
 							version: 6,
 						}),
 				},
@@ -48,6 +62,10 @@ test('settings hydration preserves a saved preset and defaults older or invalid 
 		const { useAppStore } = load('hooks/stores/useAppStore.ts')
 
 		assert.equal(useAppStore.getState().settings.radioQueueLength, expected)
+		assert.equal(
+			useAppStore.getState().settings.trackRadioQueueLength,
+			trackExpected,
+		)
 	}
 })
 
@@ -82,6 +100,7 @@ const sample = (count, make, start = 1) =>
 
 function setup({
 	length = 10,
+	trackLength = 5,
 	videos = [],
 	pages = [],
 	getRelatedVideos = async () => videos,
@@ -162,7 +181,10 @@ function setup({
 			__esModule: true,
 			default: {
 				getState: () => ({
-					settings: { radioQueueLength: length },
+					settings: {
+						radioQueueLength: length,
+						trackRadioQueueLength: trackLength,
+					},
 					bilibiliCookie,
 					hasBilibiliCookie: () => !!bilibiliCookie,
 				}),
@@ -233,9 +255,10 @@ function setup({
 	}
 }
 
-test('track radio caps Bilibili songs at the setting or explicit limit', async () => {
+test('track radio caps Bilibili songs at its setting or explicit limit', async () => {
 	const { startTrackRadio, bilibiliSeed, queue } = setup({
-		length: 10,
+		length: 30,
+		trackLength: 10,
 		videos: sample(20, video, 0),
 	})
 
@@ -249,9 +272,10 @@ test('track radio caps Bilibili songs at the setting or explicit limit', async (
 	assert.equal(queue[0].tracks[0].uniqueKey, 'bilibili::BV1')
 })
 
-test('track radio follows YouTube continuations until enough unique playable songs are found', async () => {
+test('track radio follows YouTube continuations until its configured limit is reached', async () => {
 	const { startTrackRadio, youtubeSeed, queue, requests } = setup({
 		length: 30,
+		trackLength: 10,
 		pages: [
 			[song(0), ...sample(15, song)],
 			[song(15), song(100, 'Tutorial'), ...sample(10, song, 16)],
@@ -261,16 +285,17 @@ test('track radio follows YouTube continuations until enough unique playable son
 
 	await startTrackRadio(youtubeSeed)
 
-	assert.deepEqual(requests, [0, 1, 2])
+	assert.deepEqual(requests, [0])
 	assert.deepEqual(
 		Array.from(queue[0].tracks, (track) => track.youtubeSong.videoId),
-		sample(30, (id) => song(id).videoId),
+		sample(10, (id) => song(id).videoId),
 	)
 })
 
 test('track radio stops after three additional YouTube pages', async () => {
 	const { startTrackRadio, youtubeSeed, queue, requests } = setup({
 		length: 50,
+		trackLength: 50,
 		pages: sample(4, (id) => [song(id)]),
 	})
 
@@ -278,6 +303,24 @@ test('track radio stops after three additional YouTube pages', async () => {
 
 	assert.deepEqual(requests, [0, 1, 2, 3])
 	assert.equal(queue[0].tracks.length, 4)
+})
+
+test('track radio and VV mix read independent queue lengths', async () => {
+	const { startTrackRadio, startVVMixRadio, bilibiliSeed, youtubeSeed, queue } =
+		setup({
+			length: 30,
+			trackLength: 4,
+			videos: sample(30, video),
+			pages: [sample(30, song), sample(30, song, 31)],
+		})
+
+	await startTrackRadio(bilibiliSeed)
+	await startVVMixRadio('jp_vocaloid', [bilibiliSeed, youtubeSeed])
+
+	assert.deepEqual(
+		queue.map(({ tracks }) => tracks.length),
+		[4, 30],
+	)
 })
 
 test('VV mix interleaves sources, fills from the larger source and applies the final cap', async () => {

@@ -760,6 +760,45 @@ export function parseCreatedPlaylistId(
 	return editablePlaylistId(string(response.playlistId))
 }
 
+export function parseYouTubePlaylistMembershipPage(response: YouTubeResponse) {
+	const shelf =
+		find(response.contents, 'musicPlaylistShelfRenderer') ??
+		find(response.continuationContents, 'musicPlaylistShelfContinuation')
+
+	const append = find(
+		response.onResponseReceivedActions ?? response.onResponseReceivedEndpoints,
+		'appendContinuationItemsAction',
+	)
+
+	const rows = shelf
+		? (at(shelf, 'contents') ?? [])
+		: at(append, 'continuationItems')
+
+	if (!Array.isArray(rows)) throw new Error('未能读取 YouTube Music 歌单曲目')
+
+	const videoIds: string[] = []
+
+	for (const row of rows) {
+		const item = object(at(row, 'musicResponsiveListItemRenderer'))
+
+		const videoId =
+			string(at(item.playlistItemData, 'videoId')) ||
+			string(at(item.navigationEndpoint, 'watchEndpoint', 'videoId')) ||
+			string(find(item.overlay, 'videoId')) ||
+			string(find(item.menu, 'removedVideoId'))
+
+		if (VIDEO_ID.test(videoId)) videoIds.push(videoId)
+	}
+
+	return {
+		videoIds,
+		continuation:
+			string(find(at(rows.at(-1), 'continuationItemRenderer'), 'token')) ||
+			string(find(at(shelf, 'continuations'), 'continuation')) ||
+			null,
+	}
+}
+
 export interface PlaylistEditResult {
 	status: 'added' | 'duplicate'
 }

@@ -37,7 +37,8 @@ export function useYouTubeMusicSearch(query: string) {
 		initialPageParam,
 		getNextPageParam: (page, _pages, _previous, params) =>
 			nextYouTubeSearchCursor(page, params),
-		enabled: Platform.OS === 'android' && !!query.trim(),
+		enabled:
+			Platform.OS === 'android' && account !== undefined && !!query.trim(),
 		staleTime: 2 * 60 * 1000,
 		retry: 1,
 		meta: { silent: true },

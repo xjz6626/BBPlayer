@@ -5,6 +5,7 @@ import { useTracedMutation } from '@/hooks/utils/useTracedQuery'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import { BilibiliApiError } from '@/lib/errors/thirdparty/bilibili'
 import { syncLocalToBilibiliService } from '@/lib/services/syncLocalToBilibiliService'
+import { bv2av } from '@/utils/bilibiliId'
 import { toastAndLogError } from '@/utils/error-handling'
 import log from '@/utils/log'
 import { returnOrThrowAsync } from '@/utils/neverthrow-utils'
@@ -194,17 +195,22 @@ export const useBatchAddToDefaultFavorite = ({
 			bvids: string[]
 			userMid: number
 		}) => {
-			const uniqueBvids = Array.from(new Set(bvids))
+			const bvidByAvid = new Map<number, string>()
+
+			for (const value of bvids) {
+				const bvid = value.trim()
+				bvidByAvid.set(bv2av(bvid), bvid)
+			}
 
 			const folders = await returnOrThrowAsync(
 				bilibiliApi.getFavoritePlaylists({ userMid }),
 			)
 
-			const defaultFolder =
-				folders.find((folder) => ((folder.attr ?? 0) >> 1) % 2 === 0) ??
-				folders[0]
+			const defaultFolder = folders.find(
+				({ attr }) => attr !== undefined && (attr & 2) === 0,
+			)
 
-			if (!defaultFolder) throw new Error('还没有可用的收藏夹')
+			if (!defaultFolder) throw new Error('未找到默认收藏夹')
 
 			const favoriteContents = await returnOrThrowAsync(
 				bilibiliApi.getFavoriteListAllContents({
@@ -212,8 +218,11 @@ export const useBatchAddToDefaultFavorite = ({
 				}),
 			)
 
-			const existingBvids = new Set(favoriteContents.map((item) => item.bvid))
-			const bvidsToAdd = uniqueBvids.filter((bvid) => !existingBvids.has(bvid))
+			const existingAvids = new Set(favoriteContents.map((item) => item.id))
+
+			const bvidsToAdd = Array.from(bvidByAvid).flatMap(([avid, bvid]) =>
+				existingAvids.has(avid) ? [] : [bvid],
+			)
 
 			const batchResult = await syncLocalToBilibiliService.executeBatchAdd(
 				defaultFolder.id,
@@ -226,8 +235,8 @@ export const useBatchAddToDefaultFavorite = ({
 
 			return {
 				folderTitle: defaultFolder.title,
-				totalCount: uniqueBvids.length,
-				alreadyFavoriteCount: uniqueBvids.length - bvidsToAdd.length,
+				totalCount: bvidByAvid.size,
+				alreadyFavoriteCount: bvidByAvid.size - bvidsToAdd.length,
 				successCount: bvidsToAdd.length - failedCount,
 				failedCount,
 			}

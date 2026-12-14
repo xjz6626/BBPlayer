@@ -1,6 +1,7 @@
 import { Orpheus } from '@bbplayer/orpheus'
 import { Platform } from 'react-native'
 
+import { normalizeTrackRadioQueueLength } from '@/constants/radioQueueLength'
 import { getVVDiscoverTag } from '@/features/vv/catalog'
 import {
 	classifyVocalContent,
@@ -128,8 +129,9 @@ export async function startTrackRadio(
 	seed: UnifiedMusicTrack | Track,
 	options: TrackRadioOptions = {},
 ): Promise<void> {
-	const limit =
-		options.limit ?? useAppStore.getState().settings.radioQueueLength
+	const limit = normalizeTrackRadioQueueLength(
+		options.limit ?? useAppStore.getState().settings.trackRadioQueueLength,
+	)
 
 	const item = 'scene' in seed ? seed : unifyStoredTrack(seed)
 

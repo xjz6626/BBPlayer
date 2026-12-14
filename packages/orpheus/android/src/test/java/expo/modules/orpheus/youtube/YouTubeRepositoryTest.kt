@@ -1,12 +1,47 @@
 package expo.modules.orpheus.youtube
 
+import java.io.IOException
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 
 class YouTubeRepositoryTest {
+    @Test
+    fun authHeadersAreScopedToYouTubeWebRequests() {
+        val session = YouTubeSession("SAPISID=secret", visitorData = "visitor")
+        fun request(url: String, body: String? = null) = Request(
+            "POST", url, emptyMap(), body?.toByteArray(), null, false,
+        )
+
+        val web = authenticatedRequestHeaders(request(
+            "https://www.youtube.com/youtubei/v1/player",
+            """{"context":{"client":{"clientName":"WEB"}}}""",
+        ), session)
+        assertEquals("SAPISID=secret", web["Cookie"])
+        assertEquals("https://www.youtube.com", web["X-Origin"])
+        assertNotNull(web["Authorization"])
+
+        assertTrue(authenticatedRequestHeaders(request(
+            "https://www.youtube.com/youtubei/v1/player",
+            """{"context":{"client":{"clientName":"ANDROID"}}}""",
+        ), session).isEmpty())
+        assertTrue(authenticatedRequestHeaders(request("https://rr1---sn.googlevideo.com/audio"), session).isEmpty())
+        assertTrue(authenticatedRequestHeaders(request("https://example.com/"), session).isEmpty())
+    }
+
+    @Test
+    fun botConfirmationIsDetectedThroughCauseChainAndHasExpectedMessages() {
+        val wrapped = IllegalStateException("wrapped", SignInConfirmNotBotException("LOGIN_REQUIRED"))
+        assertTrue(wrapped.hasSignInConfirmNotBotCause())
+        assertFalse(IOException("other").hasSignInConfirmNotBotCause())
+        assertEquals("当前代理节点 IP 触发 YouTube 风控，请切换代理节点", botConfirmationMessage(loggedIn = true))
+        assertEquals("当前代理节点 IP 触发 YouTube 风控，请切换代理节点或登录 YouTube Music", botConfirmationMessage(loggedIn = false))
+    }
+
     @Test
     fun contentLengthPrefersExtractorThenDecodedClenAndRejectsInvalidLengths() {
         val url = "https://cdn.googlevideo.com/videoplayback?clen=%31%32%33"

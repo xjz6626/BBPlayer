@@ -25,7 +25,10 @@ import {
 	formatAudioQualityLabel,
 	getAudioQualityOption,
 } from '@/constants/audioQuality'
-import { RADIO_QUEUE_LENGTH_OPTIONS } from '@/constants/radioQueueLength'
+import {
+	RADIO_QUEUE_LENGTH_OPTIONS,
+	TRACK_RADIO_QUEUE_LENGTH_OPTIONS,
+} from '@/constants/radioQueueLength'
 import {
 	findPresetDisplayName,
 	parseCustomPresetsJson,
@@ -53,7 +56,15 @@ export default function PlaybackSettingsPage() {
 		(state) => state.settings.radioQueueLength,
 	)
 
+	const trackRadioQueueLength = useAppStore(
+		(state) => state.settings.trackRadioQueueLength,
+	)
+
 	const [radioQueueLengthVisible, setRadioQueueLengthVisible] = useState(false)
+
+	const [trackRadioQueueLengthVisible, setTrackRadioQueueLengthVisible] =
+		useState(false)
+
 	const dialogMargin = useDialogHorizontalMargin()
 
 	const openModal = useModalStore((state) => state.open)
@@ -238,9 +249,27 @@ export default function PlaybackSettingsPage() {
 					onPress={() => setRadioQueueLengthVisible(true)}
 				>
 					<View style={styles.navigationRowContent}>
-						<Text>漫游队列长度</Text>
+						<Text>VV 漫游队列长度</Text>
 						<View style={styles.navigationRowValue}>
 							<Text variant='labelLarge'>{radioQueueLength} 首</Text>
+							<Icon
+								source='chevron-right'
+								size={20}
+							/>
+						</View>
+					</View>
+				</TouchableRipple>
+				<TouchableRipple
+					testID='playback-track-radio-queue-length'
+					accessibilityRole='button'
+					borderless
+					style={styles.navigationRow}
+					onPress={() => setTrackRadioQueueLengthVisible(true)}
+				>
+					<View style={styles.navigationRowContent}>
+						<Text>单曲相似漫游长度</Text>
+						<View style={styles.navigationRowValue}>
+							<Text variant='labelLarge'>{trackRadioQueueLength} 首</Text>
 							<Icon
 								source='chevron-right'
 								size={20}
@@ -292,7 +321,7 @@ export default function PlaybackSettingsPage() {
 					onDismiss={() => setRadioQueueLengthVisible(false)}
 					style={{ marginHorizontal: dialogMargin }}
 				>
-					<Dialog.Title>漫游队列长度</Dialog.Title>
+					<Dialog.Title>VV 漫游队列长度</Dialog.Title>
 					<Dialog.ScrollArea>
 						<ScrollView>
 							<RadioButton.Group
@@ -303,6 +332,32 @@ export default function PlaybackSettingsPage() {
 								}}
 							>
 								{RADIO_QUEUE_LENGTH_OPTIONS.map((length) => (
+									<RadioButton.Item
+										key={length}
+										label={`${length} 首`}
+										value={String(length)}
+									/>
+								))}
+							</RadioButton.Group>
+						</ScrollView>
+					</Dialog.ScrollArea>
+				</Dialog>
+				<Dialog
+					visible={trackRadioQueueLengthVisible}
+					onDismiss={() => setTrackRadioQueueLengthVisible(false)}
+					style={{ marginHorizontal: dialogMargin }}
+				>
+					<Dialog.Title>单曲相似漫游长度</Dialog.Title>
+					<Dialog.ScrollArea>
+						<ScrollView>
+							<RadioButton.Group
+								value={String(trackRadioQueueLength)}
+								onValueChange={(value) => {
+									setSettings({ trackRadioQueueLength: Number(value) })
+									setTrackRadioQueueLengthVisible(false)
+								}}
+							>
+								{TRACK_RADIO_QUEUE_LENGTH_OPTIONS.map((length) => (
 									<RadioButton.Item
 										key={length}
 										label={`${length} 首`}

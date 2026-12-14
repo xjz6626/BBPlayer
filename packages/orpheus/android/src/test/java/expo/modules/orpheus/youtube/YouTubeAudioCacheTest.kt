@@ -6,6 +6,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
@@ -14,6 +15,13 @@ import org.junit.Test
 class YouTubeAudioCacheTest {
     private fun audio(version: Int = 0, query: String = "") =
         YouTubeAudio("https://cdn.googlevideo.com/audio?v=$version$query", "251:original", "opus", 128_000)
+
+    @Test
+    fun resolvePreservesSpecificIoExceptionMessage() {
+        val cache = YouTubeAudioCache({ throw IOException("specific failure") })
+        val error = assertThrows(IOException::class.java) { cache.resolve("video") }
+        assertEquals("specific failure", error.message)
+    }
 
     @Test
     fun concurrentPlaybackJoinsPrefetchAndOtherVideosCanResolveIndependently() {
@@ -67,6 +75,81 @@ class YouTubeAudioCacheTest {
         cache.invalidate("video")
         assertNotEquals(expected.url, cache.resolve("video").url)
         assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun playbackClaimsQueuedPrefetchWithoutWaitingForOlderRequests() {
+        val tasks = mutableListOf<Runnable>()
+        val loaded = mutableListOf<String>()
+        val expected = audio()
+        val cache = YouTubeAudioCache({ id ->
+            loaded.add(id)
+            expected
+        }, Executor { tasks.add(it) })
+        val playback = Executors.newSingleThreadExecutor()
+        try {
+            cache.prefetch("obsolete")
+            cache.prefetch("next")
+            assertSame(expected, playback.submit(Callable { cache.resolve("next") }).get(5, TimeUnit.SECONDS))
+            assertEquals(listOf("next"), loaded)
+            tasks.forEach { it.run() }
+            assertEquals(listOf("next", "obsolete"), loaded)
+            assertSame(expected, cache.resolve("next"))
+        } finally {
+            playback.shutdownNow()
+        }
+    }
+
+    @Test
+    fun invalidatedQueuedPrefetchDoesNotExtractOrReplaceNewGeneration() {
+        val tasks = mutableListOf<Runnable>()
+        val calls = AtomicInteger()
+        val cache = YouTubeAudioCache({ audio(calls.incrementAndGet()) }, Executor { tasks.add(it) })
+        cache.prefetch("video")
+        cache.invalidate("video")
+        cache.prefetch("video")
+        tasks.first().run()
+        assertEquals(0, calls.get())
+        tasks.last().run()
+        assertEquals(audio(1), cache.resolve("video"))
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun rejectedPrefetchSubmissionDoesNotFailForegroundClaim() {
+        val submitting = CountDownLatch(1)
+        val rejectSubmission = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val expected = audio()
+        val cache = YouTubeAudioCache({
+            calls.incrementAndGet()
+            started.countDown()
+            assertTrue(release.await(5, TimeUnit.SECONDS))
+            expected
+        }, Executor {
+            submitting.countDown()
+            assertTrue(rejectSubmission.await(5, TimeUnit.SECONDS))
+            throw RejectedExecutionException()
+        })
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val prefetch = pool.submit { cache.prefetch("video") }
+            assertTrue(submitting.await(5, TimeUnit.SECONDS))
+            val playback = pool.submit(Callable { cache.resolve("video") })
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            rejectSubmission.countDown()
+            prefetch.get(5, TimeUnit.SECONDS)
+            release.countDown()
+            assertSame(expected, playback.get(5, TimeUnit.SECONDS))
+            assertSame(expected, cache.resolve("video"))
+            assertEquals(1, calls.get())
+        } finally {
+            rejectSubmission.countDown()
+            release.countDown()
+            pool.shutdownNow()
+        }
     }
 
     @Test
@@ -154,17 +237,29 @@ class YouTubeAudioCacheTest {
 
     @Test
     fun interruptingWaiterDoesNotCancelSharedExtraction() {
-        val tasks = mutableListOf<Runnable>()
-        val cache = YouTubeAudioCache({ audio() }, Executor { tasks.add(it) })
-        cache.prefetch("video")
-        Thread.currentThread().interrupt()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        val cache = YouTubeAudioCache({
+            started.countDown()
+            assertTrue(release.await(5, TimeUnit.SECONDS))
+            audio()
+        }, pool)
         try {
-            assertThrows(InterruptedIOException::class.java) { cache.resolve("video") }
-            assertTrue(Thread.currentThread().isInterrupted)
+            cache.prefetch("video")
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            Thread.currentThread().interrupt()
+            try {
+                assertThrows(InterruptedIOException::class.java) { cache.resolve("video") }
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+            release.countDown()
+            assertEquals(audio(), cache.resolve("video"))
         } finally {
-            Thread.interrupted()
+            release.countDown()
+            pool.shutdownNow()
         }
-        tasks.single().run()
-        assertEquals(audio(), cache.resolve("video"))
     }
 }

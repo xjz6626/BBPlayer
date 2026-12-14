@@ -39,6 +39,7 @@ interface FavoriteDependencies {
 		load: (videoId: string) => Promise<YouTubePlayerTags | undefined>
 	}
 	getEditableYouTubePlaylists: () => Promise<YouTubeCollectionItem[]>
+	getYouTubePlaylistVideoIds: (browseId: string) => Promise<Set<string>>
 	createYouTubePlaylist: (options: {
 		title: string
 		privacyStatus: 'PRIVATE'
@@ -92,17 +93,23 @@ export async function favoriteYouTubeQueueTracks(
 	}
 
 	let playlists: YouTubeCollectionItem[] | undefined
-	const targets = new Map<YouTubeFavoriteBucket, YouTubeCollectionItem>()
+	let likedVideoIds: Set<string> | undefined
+
+	const targets = new Map<
+		YouTubeFavoriteBucket,
+		{ playlist: YouTubeCollectionItem; videoIds: Set<string> }
+	>()
+
 	const delayMs = deps.delayMs ?? 120
 	let hasWritten = false
 
-	async function write<T>(operation: () => Promise<T>) {
+	async function write<T>(operation: (retrying: boolean) => Promise<T>) {
 		if (hasWritten && delayMs > 0)
 			await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
 		hasWritten = true
 
 		try {
-			return await operation()
+			return await operation(false)
 		} catch (error) {
 			if (!(error instanceof Error) || !isTransientWriteError(error))
 				throw error
@@ -110,7 +117,7 @@ export async function favoriteYouTubeQueueTracks(
 			if (delayMs > 0)
 				await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
 
-			return operation()
+			return operation(true)
 		}
 	}
 
@@ -148,16 +155,39 @@ export async function favoriteYouTubeQueueTracks(
 			)
 
 			if (bucket === 'liked') {
-				await write(() => deps.likeYouTubeSong(track.videoId, true))
-				result.likedAdded++
+				likedVideoIds ??= await deps.getYouTubePlaylistVideoIds('VLLM')
+
+				if (likedVideoIds.has(track.videoId)) {
+					result.duplicateCount++
+					continue
+				}
+
+				const added = await write(async (retrying) => {
+					if (retrying) {
+						likedVideoIds = await deps.getYouTubePlaylistVideoIds('VLLM')
+
+						if (likedVideoIds.has(track.videoId)) return false
+					}
+
+					await deps.likeYouTubeSong(track.videoId, true)
+
+					return true
+				})
+
+				if (added) result.likedAdded++
+				else result.duplicateCount++
 				continue
 			}
 
-			let playlist = targets.get(bucket)
+			let target = targets.get(bucket)
 
-			if (!playlist) {
+			if (!target) {
 				playlists ??= await deps.getEditableYouTubePlaylists()
-				playlist = findTargetYouTubePlaylist(playlists, bucket)
+				let playlist = findTargetYouTubePlaylist(playlists, bucket)
+
+				const videoIds = playlist
+					? await deps.getYouTubePlaylistVideoIds(playlist.browseId)
+					: new Set<string>()
 
 				if (!playlist) {
 					playlist = await deps.createYouTubePlaylist({
@@ -168,18 +198,31 @@ export async function favoriteYouTubeQueueTracks(
 					result.createdPlaylists.push(bucket)
 				}
 
-				targets.set(bucket, playlist)
+				target = { playlist, videoIds }
+				targets.set(bucket, target)
 			}
 
-			// Inclusion from the picker is video-specific and must not be reused across a batch.
-			const target = {
-				...playlist,
-				containsSelectedVideos: undefined,
+			if (target.videoIds.has(track.videoId)) {
+				result.duplicateCount++
+				continue
 			}
 
-			const added = await write(() =>
-				deps.addSongToYouTubePlaylist(track, target),
-			)
+			const added = await write(async (retrying) => {
+				if (retrying) {
+					target.videoIds = await deps.getYouTubePlaylistVideoIds(
+						target.playlist.browseId,
+					)
+
+					if (target.videoIds.has(track.videoId))
+						return { status: 'duplicate' as const }
+				}
+
+				return deps.addSongToYouTubePlaylist(track, {
+					...target.playlist,
+					// Picker membership is scoped to a specific selection.
+					containsSelectedVideos: undefined,
+				})
+			})
 
 			if (added.status === 'duplicate') result.duplicateCount++
 			else if (bucket === 'vocaloid') result.vocaloidAdded++

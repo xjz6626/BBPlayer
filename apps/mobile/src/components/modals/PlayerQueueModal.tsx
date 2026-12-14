@@ -35,6 +35,7 @@ import {
 	getEditableYouTubePlaylists,
 	createYouTubePlaylist,
 	addSongToYouTubePlaylist,
+	getYouTubePlaylistVideoIds,
 	likeYouTubeSong,
 	youtubeCloudKey,
 } from '@/features/youtube/api'
@@ -414,6 +415,7 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 					const result = await favoriteYouTubeQueueTracks(queueYouTubeTracks, {
 						youtubeTagCache,
 						getEditableYouTubePlaylists,
+						getYouTubePlaylistVideoIds,
 						createYouTubePlaylist,
 						addSongToYouTubePlaylist,
 						likeYouTubeSong,
@@ -425,7 +427,7 @@ function PlayerQueueModal({ sheetRef, ...props }: PlayerQueueModalProps) {
 					const failures = `失败 ${result.failedCount}${failureReason ? `（${failureReason}）` : ''}`
 
 					summary.push(
-						`YTM vocaloid ${result.vocaloidAdded}，anime ${result.animeAdded}，喜欢 ${result.likedAdded}，重复 ${result.duplicateCount}，${failures}`,
+						`YTM vocaloid ${result.vocaloidAdded}，anime ${result.animeAdded}，喜欢 ${result.likedAdded}，已存在/跳过 ${result.duplicateCount}，${failures}`,
 					)
 				}
 			}

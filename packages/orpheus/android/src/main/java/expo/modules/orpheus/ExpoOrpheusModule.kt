@@ -331,6 +331,7 @@ class ExpoOrpheusModule : Module() {
         OnCreate {
             val context = appContext.reactContext ?: return@OnCreate
             cachedAppContext = context.applicationContext
+            YouTubeRepository.initialize(context.applicationContext)
             // 模块可能在 Activity 已经退到后台时才创建，这时不会再补发后台事件
             isAppInForeground = (context as? ReactContext)?.let { it.lifecycleState == LifecycleState.RESUMED } ?: true
             GeneralStorage.initialize(context)
@@ -630,6 +631,15 @@ class ExpoOrpheusModule : Module() {
             val context = requireNotNull(cachedAppContext)
             withContext(Dispatchers.IO) {
                 YouTubeMusicClient.json.encodeToString(YouTubeAccountStore(context).read()?.account)
+            }
+        }
+
+        AsyncFunction("exportYouTubeMusicSessionJson") Coroutine { ->
+            val context = requireNotNull(cachedAppContext)
+            withContext(Dispatchers.IO) {
+                YouTubeAccountStore(context).read()?.let { session ->
+                    YouTubeMusicClient.json.encodeToString(session)
+                }
             }
         }
 

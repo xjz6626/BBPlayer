@@ -130,6 +130,148 @@ test('editable endpoint is preferred and includes the selected video; fallback r
 	}
 })
 
+test('playlist membership reads playable and unavailable IDs across continuations', async () => {
+	const { api, parser, calls } = apiWith((_endpoint, body) => {
+		if (!body.continuation)
+			return {
+				contents: {
+					musicPlaylistShelfRenderer: {
+						contents: [
+							{
+								musicResponsiveListItemRenderer: {
+									playlistItemData: { videoId: song.videoId },
+								},
+							},
+							{
+								musicResponsiveListItemRenderer: {
+									isPlayable: false,
+									playlistItemData: { videoId: 'AAAAAAAAAAA' },
+								},
+							},
+							{
+								continuationItemRenderer: {
+									continuationEndpoint: {
+										continuationCommand: { token: 'page-two' },
+									},
+								},
+							},
+						],
+					},
+				},
+			}
+
+		return {
+			onResponseReceivedActions: [
+				{
+					appendContinuationItemsAction: {
+						continuationItems: [
+							{
+								musicResponsiveListItemRenderer: {
+									playlistItemData: { videoId: 'BBBBBBBBBBB' },
+								},
+							},
+						],
+					},
+				},
+			],
+		}
+	})
+
+	assert.deepEqual(
+		plain(
+			parser.parseYouTubePlaylistMembershipPage({
+				contents: {
+					musicPlaylistShelfRenderer: {
+						contents: [
+							{
+								musicResponsiveListItemRenderer: {
+									playlistItemData: { videoId: song.videoId },
+								},
+							},
+							{
+								musicResponsiveListItemRenderer: {
+									isPlayable: false,
+									playlistItemData: { videoId: 'AAAAAAAAAAA' },
+								},
+							},
+							{
+								continuationItemRenderer: {
+									continuationEndpoint: {
+										continuationCommand: { token: 'page-two' },
+									},
+								},
+							},
+						],
+					},
+				},
+			}),
+		),
+		{
+			videoIds: [song.videoId, 'AAAAAAAAAAA'],
+			continuation: 'page-two',
+		},
+	)
+
+	assert.deepEqual(
+		plain(
+			parser.parseYouTubePlaylistMembershipPage({
+				onResponseReceivedActions: [
+					{
+						appendContinuationItemsAction: {
+							continuationItems: [
+								{
+									musicResponsiveListItemRenderer: {
+										playlistItemData: { videoId: 'BBBBBBBBBBB' },
+									},
+								},
+								{
+									continuationItemRenderer: {
+										continuationEndpoint: {
+											continuationCommand: { token: 'page-three' },
+										},
+									},
+								},
+							],
+						},
+					},
+				],
+			}),
+		),
+		{ videoIds: ['BBBBBBBBBBB'], continuation: 'page-three' },
+	)
+
+	assert.deepEqual(Array.from(await api.getYouTubePlaylistVideoIds('VLLM')), [
+		song.videoId,
+		'AAAAAAAAAAA',
+		'BBBBBBBBBBB',
+	])
+	assert.deepEqual(calls, [
+		{ endpoint: 'browse', body: { browseId: 'VLLM' } },
+		{ endpoint: 'browse', body: { continuation: 'page-two' } },
+	])
+
+	const repeated = apiWith(() => ({
+		contents: {
+			musicPlaylistShelfRenderer: {
+				contents: [
+					{
+						continuationItemRenderer: {
+							continuationEndpoint: {
+								continuationCommand: { token: 'page-two' },
+							},
+						},
+					},
+				],
+			},
+		},
+	}))
+
+	await assert.rejects(
+		repeated.api.getYouTubePlaylistVideoIds('VLLM'),
+		/分页重复/,
+	)
+})
+
 test('add sends normalized playlist ID and CHECK dedupe action; reports only verified success', async () => {
 	const { api, calls } = apiWith(() => ({
 		status: 'STATUS_SUCCEEDED',
@@ -232,6 +374,34 @@ test('dedupe compatibility retry is bounded, preserves duplicate results and pro
 			(error) => error.message === message,
 		)
 		assert.equal(failed.calls.length, message.includes('（400）') ? 2 : 1)
+	}
+})
+
+test('generic bad requests and rejected dedupe options fall back to a plain edit', async () => {
+	for (const rejectDedupeOption of [
+		() => {
+			throw new Error('HTTP 400 Bad Request')
+		},
+		() => ({
+			status: 'STATUS_FAILED',
+			error: { message: 'Unsupported dedupeOption' },
+		}),
+		() => ({ error: { code: 400, status: 'INVALID_ARGUMENT' } }),
+	]) {
+		const { api, calls } = apiWith((_endpoint, body) =>
+			body.actions[0].dedupeOption
+				? rejectDedupeOption()
+				: { actions: [{ addToToastAction: {} }] },
+		)
+
+		assert.equal(
+			(await api.addSongToYouTubePlaylist(song, playlist)).status,
+			'added',
+		)
+		assert.deepEqual(
+			calls.map(({ body }) => body.actions[0].dedupeOption),
+			['DEDUPE_OPTION_CHECK', undefined],
+		)
 	}
 })
 
