@@ -46,12 +46,51 @@ export async function createBackup(): Promise<string> {
 			orpheus: Orpheus.exportData(),
 		}
 
+		try {
+			const rawSessionJson = await Orpheus.exportYouTubeSession()
+
+			if (rawSessionJson) {
+				// SAFETY: The native session store serializes a YouTubeSession with a required cookie.
+				const session = JSON.parse(rawSessionJson) as {
+					cookie: string
+					account?: {
+						name?: string
+						handle?: string | null
+						avatarUrl?: string | null
+					}
+				}
+
+				const sapisidCookie = session.cookie
+					.split(';')
+					.map((entry) => entry.trim())
+					.find((entry) => /^(SAPISID|__Secure-3PAPISID)=/.test(entry))
+
+				manifest.youtubeAccount = { cookie: session.cookie, rawSessionJson }
+
+				if (sapisidCookie)
+					manifest.youtubeAccount.sapisid = sapisidCookie.slice(
+						sapisidCookie.indexOf('=') + 1,
+					)
+
+				if (session.account?.name)
+					manifest.youtubeAccount.accountName = session.account.name
+
+				if (session.account?.handle)
+					manifest.youtubeAccount.channelHandle = session.account.handle
+
+				if (session.account?.avatarUrl)
+					manifest.youtubeAccount.avatarUrl = session.account.avatarUrl
+			}
+		} catch {
+			logger.debug('backup.youtube_account.unavailable')
+		}
+
 		const zip = new JSZip()
 		zip.file('database.db', dbBase64, { base64: true })
 		zip.file('manifest.json', JSON.stringify(manifest, null, 2))
 
 		const zipData = await zip.generateAsync({ type: 'uint8array' })
-		const zipFile = new File(cacheDir, `bbplayer-backup-${backupId}.bbplayer`)
+		const zipFile = new File(cacheDir, `backup-${backupId}.vvplayer`)
 		await zipFile.write(zipData)
 
 		logger.info('backup.export.completed', { 'backup.uri': zipFile.uri })

@@ -13,6 +13,7 @@ import {
 	subscribeYouTubeArtist,
 	youtubeCloudKey,
 } from '@/features/youtube/api'
+import { updateYouTubeFavoriteCache } from '@/features/youtube/favoriteCache'
 import type { YouTubeSongItem } from '@/features/youtube/types'
 import { useYouTubeAccount } from '@/features/youtube/YouTubeAccountDialog'
 import { useModalStore } from '@/hooks/stores/useModalStore'
@@ -79,18 +80,20 @@ export function useYouTubePlayerActions(track: Track | null | undefined) {
 			setLikes((previous) => new Map(previous).set(action.key, action.liked))
 		},
 		onSuccess: (_result, action) => {
+			updateYouTubeFavoriteCache(
+				queryClient,
+				action.revision,
+				action.song,
+				action.liked,
+			)
 			toast.success(action.liked ? '已喜欢' : '已取消喜欢')
 		},
 		onError: (error, action) => {
 			setLikes((previous) => new Map(previous).set(action.key, action.previous))
 			toastAndLogError('更新喜欢状态失败', error, 'Player.YouTube')
 		},
-		onSettled: async () => {
-			try {
-				await queryClient.invalidateQueries({ queryKey: youtubeCloudKey })
-			} finally {
-				likeBusy.current = false
-			}
+		onSettled: () => {
+			likeBusy.current = false
 		},
 	})
 

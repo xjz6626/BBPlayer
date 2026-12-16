@@ -5,7 +5,13 @@ const normalizeCoverUrl = (url: string) =>
 	url.startsWith('//') ? `https:${url}` : url
 
 export const mapBilibiliVideoDetailsToTrack = (
-	video: BilibiliVideoDetails,
+	video: Pick<
+		BilibiliVideoDetails,
+		'aid' | 'bvid' | 'title' | 'pic' | 'pubdate' | 'duration' | 'owner'
+	> & {
+		cid: number | null
+		pages?: BilibiliVideoDetails['pages']
+	},
 ): BilibiliTrack => {
 	const timestamp = video.pubdate * 1000
 	const date = new Date(timestamp)

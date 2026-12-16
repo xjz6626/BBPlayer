@@ -55,6 +55,7 @@ type oldLyricFileType =
 
 class LyricService {
 	private pendingLyricWrites: Promise<void> = Promise.resolve()
+	private lyricGenerations = new Map<string, number>()
 	constructor(
 		readonly neteaseApi: NeteaseApi,
 		readonly qqMusicApi: QQMusicApi,
@@ -65,6 +66,13 @@ class LyricService {
 	private pushLyricsToOverlaysRequestedAt = 0
 	private requestedPushLyricsTrackId: string | null = null
 	private pushLyricsToOverlaysPromise: Promise<void> | null = null
+
+	private invalidateAutomaticFetch(uniqueKey: string): void {
+		this.lyricGenerations.set(
+			uniqueKey,
+			(this.lyricGenerations.get(uniqueKey) ?? 0) + 1,
+		)
+	}
 
 	private cleanKeyword(title: string, artistName?: string): string {
 		const result = cleanVocaloidLyricKeyword(title, artistName)
@@ -317,6 +325,9 @@ class LyricService {
 		track: Track,
 		span: Span,
 	): ResultAsync<LyricFileData, CustomError> {
+		const generation = this.lyricGenerations.get(track.uniqueKey) ?? 0
+		this.lyricGenerations.set(track.uniqueKey, generation)
+
 		const lyricFile = new FileSystem.File(
 			FileSystem.Paths.document,
 			'lyrics',
@@ -343,7 +354,9 @@ class LyricService {
 							lyricSource,
 						)
 					})
-					.andThen((lyrics) => this.processAndSaveLyrics(lyrics, track, span))
+					.andThen((lyrics) =>
+						this.processAndSaveLyrics(lyrics, track, generation, span),
+					)
 			}
 
 			// 标准源处理
@@ -353,7 +366,9 @@ class LyricService {
 				track,
 				undefined,
 				lyricSource,
-			).andThen((lyrics) => this.processAndSaveLyrics(lyrics, track))
+			).andThen((lyrics) =>
+				this.processAndSaveLyrics(lyrics, track, generation, span),
+			)
 		}
 
 		// 先尝试本地获取
@@ -444,6 +459,7 @@ class LyricService {
 	private processAndSaveLyrics(
 		lyrics: LyricProviderResponseData,
 		track: Track,
+		generation: number,
 		parent?: TraceParent,
 	): ResultAsync<LyricFileData, CustomError> {
 		const lyricFileData: LyricFileData = {
@@ -454,7 +470,12 @@ class LyricService {
 
 		logger.info('lyrics.search.completed')
 
-		return this.saveLyricsToFile(lyricFileData, track.uniqueKey, parent)
+		return this.writeLyricsToFile(
+			lyricFileData,
+			track.uniqueKey,
+			parent,
+			generation,
+		)
 	}
 
 	public saveLyricsToFile(
@@ -462,12 +483,32 @@ class LyricService {
 		uniqueKey: string,
 		parent?: TraceParent,
 	): ResultAsync<LyricFileData, FileSystemError> {
+		this.invalidateAutomaticFetch(uniqueKey)
+
+		return this.writeLyricsToFile(lyrics, uniqueKey, parent)
+	}
+
+	private writeLyricsToFile(
+		lyrics: LyricFileData,
+		uniqueKey: string,
+		parent?: TraceParent,
+		generation?: number,
+	): ResultAsync<LyricFileData, FileSystemError> {
 		const write = this.pendingLyricWrites.then(async () => {
 			const lyricFile = new FileSystem.File(
 				FileSystem.Paths.document,
 				'lyrics',
 				`${uniqueKey.replaceAll('::', '--')}.json`,
 			)
+
+			// Check inside the write queue: a manual operation can supersede an
+			// automatic result even after its network request has completed.
+			if (
+				generation !== undefined &&
+				generation !== this.lyricGenerations.get(uniqueKey)
+			) {
+				return null
+			}
 
 			lyricFile.parentDirectory.create({
 				intermediates: true,
@@ -492,8 +533,33 @@ class LyricService {
 			() => undefined,
 		)
 
+		const result = write.then(async (saved) => {
+			if (
+				saved &&
+				(generation === undefined ||
+					generation === this.lyricGenerations.get(uniqueKey))
+			) {
+				return saved
+			}
+
+			// Wait outside the queue so a manual save queued after this automatic
+			// write can finish before its result reaches the query cache.
+			await this.pendingLyricWrites
+
+			const lyricFile = new FileSystem.File(
+				FileSystem.Paths.document,
+				'lyrics',
+				`${uniqueKey.replaceAll('::', '--')}.json`,
+			)
+
+			// SAFETY: This cache file is written from LyricFileData by this service.
+			return lyricFile.exists
+				? (JSON.parse(await lyricFile.text()) as LyricFileData)
+				: { id: uniqueKey, updateTime: Date.now() }
+		})
+
 		return ResultAsync.fromPromise(
-			write,
+			result,
 			(cause) =>
 				new FileSystemError('保存歌词文件失败', { cause, data: { uniqueKey } }),
 		)
@@ -504,6 +570,8 @@ class LyricService {
 		uniqueKey: string,
 		parent?: TraceParent,
 	): ResultAsync<LyricFileData, Error> {
+		this.invalidateAutomaticFetch(uniqueKey)
+
 		switch (item.source) {
 			case 'netease':
 				return this.neteaseApi
@@ -699,6 +767,10 @@ class LyricService {
 	 * @returns
 	 */
 	public clearAllLyrics(): Result<true, unknown> {
+		for (const uniqueKey of this.lyricGenerations.keys()) {
+			this.invalidateAutomaticFetch(uniqueKey)
+		}
+
 		const lyricsDir = new FileSystem.Directory(
 			FileSystem.Paths.document,
 			'lyrics',

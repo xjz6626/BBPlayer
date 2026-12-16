@@ -11,9 +11,9 @@ import type { UnifiedMusicTrack } from '@/features/vv/types'
 import {
 	getYouTubeAccount,
 	likeYouTubeSong,
-	youtubeCloudKey,
 	youtubeAccountKey,
 } from '@/features/youtube/api'
+import { updateYouTubeFavoriteCache } from '@/features/youtube/favoriteCache'
 import { favoriteListQueryKeys } from '@/hooks/queries/bilibili/favorite'
 import useAppStore from '@/hooks/stores/useAppStore'
 import { useModalStore } from '@/hooks/stores/useModalStore'
@@ -109,7 +109,12 @@ export function useUnifiedTrackActions(
 						remoteLikes.get(stateKey) ?? item.youtubeSong.likeStatus === 'LIKE'
 					)
 					await likeYouTubeSong(item.youtubeSong, liked)
-					await queryClient.invalidateQueries({ queryKey: youtubeCloudKey })
+					updateYouTubeFavoriteCache(
+						queryClient,
+						activeAccount.revision,
+						item.youtubeSong,
+						liked,
+					)
 				} else {
 					const activeMid = useAppStore.getState().bilibiliUserInfo?.mid
 					const bvid = item.bilibiliTrack?.bilibiliMetadata.bvid

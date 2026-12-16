@@ -4,6 +4,11 @@ import {
 	type BilibiliAccountTier,
 	resolveBilibiliAccountTier,
 } from '@/constants/audioQuality'
+import {
+	getBilibiliRelationAccount,
+	relationQueryKeys,
+	useUserRelation as useSharedUserRelation,
+} from '@/hooks/queries/bilibili/relations'
 import useAppStore from '@/hooks/stores/useAppStore'
 import {
 	useTracedInfiniteQuery,
@@ -21,7 +26,11 @@ export const userQueryKeys = {
 		[...userQueryKeys.all, 'uploadedVideos', mid, keyword ?? ''] as const,
 	otherUserInfo: (mid: number) =>
 		[...userQueryKeys.all, 'otherUserInfo', mid] as const,
-	relation: (mid: number) => [...userQueryKeys.all, 'relation', mid] as const,
+	relation: (mid: number) =>
+		relationQueryKeys.relation(
+			getBilibiliRelationAccount(useAppStore.getState().bilibiliCookie),
+			mid,
+		),
 	navInfo: (uid: string) => [...userQueryKeys.all, 'navInfo', uid] as const,
 }
 
@@ -171,15 +180,4 @@ export const useOtherUserInfo = (mid: number, requireCookie = true) => {
 	})
 }
 
-export const useUserRelation = (mid?: number) => {
-	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
-
-	return useTracedQuery({
-		span: { name: 'bilibili.user.request' },
-		queryKey: userQueryKeys.relation(mid ?? 0),
-		queryFn: ({ signal }) =>
-			returnOrThrowAsync(bilibiliApi.getUserRelation({ mid: mid!, signal })),
-		enabled: hasCookie && !!mid,
-		staleTime: 5 * 60 * 1000,
-	})
-}
+export const useUserRelation = (mid?: number) => useSharedUserRelation(mid ?? 0)

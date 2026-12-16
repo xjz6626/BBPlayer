@@ -14,6 +14,37 @@ let syncRevision = 0
 let initialized = false
 
 const createFallbackTrack = (track: OrpheusTrack): Track | null => {
+	const videoId = /^youtube::([A-Za-z0-9_-]{11})$/.exec(track.id)?.[1]
+	const source: Track['source'] = videoId ? 'youtube' : 'bilibili'
+	const now = new Date()
+
+	const baseTrack = {
+		id: -1,
+		uniqueKey: track.id,
+		title: track.title ?? '未知曲目',
+		artist: track.artist
+			? {
+					id: -1,
+					name: track.artist,
+					source,
+					createdAt: now,
+					updatedAt: now,
+				}
+			: null,
+		coverUrl: track.artwork ?? null,
+		duration: track.duration ?? 0,
+		createdAt: now,
+		updatedAt: now,
+	}
+
+	if (videoId) {
+		return {
+			...baseTrack,
+			source: 'youtube',
+			youtubeMetadata: { videoId },
+		}
+	}
+
 	try {
 		const url = new URL(track.url)
 
@@ -24,26 +55,10 @@ const createFallbackTrack = (track: OrpheusTrack): Track | null => {
 		const cidParam = url.searchParams.get('cid')
 		const parsedCid = cidParam ? Number(cidParam) : null
 		const cid = Number.isFinite(parsedCid) ? parsedCid : null
-		const uniqueKey = track.id
 
 		return {
-			id: -1,
-			uniqueKey,
+			...baseTrack,
 			source: 'bilibili',
-			title: track.title ?? '未知曲目',
-			artist: track.artist
-				? {
-						id: -1,
-						name: track.artist,
-						source: 'bilibili',
-						createdAt: new Date(),
-						updatedAt: new Date(),
-					}
-				: null,
-			coverUrl: track.artwork ?? null,
-			duration: track.duration ?? 0,
-			createdAt: new Date(),
-			updatedAt: new Date(),
 			bilibiliMetadata: {
 				bvid,
 				cid,
@@ -102,14 +117,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 			])
 
 			if (revision !== syncRevision) return
-			const currentInternalTrackId = get().internalTrack?.uniqueKey
+			const internalTrack = get().internalTrack
+			const currentInternalTrackId = internalTrack?.uniqueKey
 			const newTrackId = currentTrack?.id
 
-			set({ orpheusTrack: currentTrack, currentIndex })
+			set({
+				orpheusTrack: currentTrack,
+				currentIndex,
+				internalTrack:
+					newTrackId === currentInternalTrackId ? internalTrack : null,
+			})
 
 			if (!currentTrack) {
-				set({ internalTrack: null })
-
 				return
 			}
 

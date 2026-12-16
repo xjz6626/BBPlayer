@@ -117,6 +117,16 @@ export const serializeCookieObject = (
 		.join('; ')
 }
 
+function mobileScene(
+	scene: Settings['defaultVVScene'] | 'vocaloid_cn' | 'vocaloid_jp' | undefined,
+) {
+	if (scene === 'vocaloid_cn') return 'cn_vocaloid'
+
+	if (scene === 'vocaloid_jp') return 'jp_vocaloid'
+
+	return scene ?? 'all'
+}
+
 const OLD_KEYS: Record<string, StorageKey> = {
 	COOKIE: 'bilibili_cookie',
 	SEND_HISTORY: 'send_play_history',
@@ -374,6 +384,9 @@ export const useAppStore = create<AppState>()(
 						settings: {
 							...currentState.settings,
 							...typedPersistedState.settings,
+							defaultVVScene: mobileScene(
+								typedPersistedState.settings?.defaultVVScene,
+							),
 							radioQueueLength: normalizeRadioQueueLength(
 								typedPersistedState.settings?.radioQueueLength,
 							),

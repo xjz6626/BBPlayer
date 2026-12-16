@@ -2,6 +2,7 @@
 	"compilerOptions": {
 		"target": "ESNext",
 		"module": "CommonJS",
+		"composite": true,
 		"strict": true,
 		"isolatedModules": true,
 		"esModuleInterop": true,

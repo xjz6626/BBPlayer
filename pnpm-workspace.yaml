@@ -13,6 +13,7 @@ allowBuilds:
   workerd: true
   dtrace-provider: true
   '@fails-components/webtransport-transport-http3-quiche': true
+  'electron@35.7.5': true
   node-pty: true
   tree-sitter: true
   tree-sitter-javascript: true

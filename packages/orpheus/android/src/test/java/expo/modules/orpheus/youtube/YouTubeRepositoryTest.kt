@@ -8,29 +8,52 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 
 class YouTubeRepositoryTest {
+    private fun playerRequest(client: String, host: String = "www.youtube.com", agent: String = "test-agent") = Request(
+        "POST", "https://$host/youtubei/v1/player?prettyPrint=false", mapOf("User-Agent" to listOf(agent)),
+        """{"context":{"client":{"clientName":"$client"}}}""".toByteArray(), null, false,
+    )
+
     @Test
     fun authHeadersAreScopedToYouTubeWebRequests() {
         val session = YouTubeSession("SAPISID=secret", visitorData = "visitor")
-        fun request(url: String, body: String? = null) = Request(
-            "POST", url, emptyMap(), body?.toByteArray(), null, false,
-        )
+        for (client in listOf("WEB", "WEB_REMIX", "MWEB", "VISIONOS")) {
+            val headers = authenticatedRequestHeaders(playerRequest(client), session)
+            assertEquals(session.cookie, headers["Cookie"])
+            assertEquals("https://www.youtube.com", headers["X-Origin"])
+            assertNotNull(headers["Authorization"])
+        }
+        for (host in listOf("www.youtube.com", "youtubei.googleapis.com")) {
+            for (client in listOf("IOS", "ANDROID", "ANDROID_VR", "UNKNOWN")) {
+                assertTrue(authenticatedRequestHeaders(playerRequest(client, host), session).isEmpty())
+            }
+        }
+        for (host in listOf("googlevideo.com", "rr1---sn.googlevideo.com", "example.com", "youtubei.googleapis.com.example.com")) {
+            assertTrue(authenticatedRequestHeaders(playerRequest("VISIONOS", host), session).isEmpty())
+        }
+        assertTrue(authenticatedRequestHeaders(playerRequest("VISIONOS"), null).isEmpty())
+    }
 
-        val web = authenticatedRequestHeaders(request(
-            "https://www.youtube.com/youtubei/v1/player",
-            """{"context":{"client":{"clientName":"WEB"}}}""",
-        ), session)
-        assertEquals("SAPISID=secret", web["Cookie"])
-        assertEquals("https://www.youtube.com", web["X-Origin"])
-        assertNotNull(web["Authorization"])
-
-        assertTrue(authenticatedRequestHeaders(request(
-            "https://www.youtube.com/youtubei/v1/player",
-            """{"context":{"client":{"clientName":"ANDROID"}}}""",
-        ), session).isEmpty())
-        assertTrue(authenticatedRequestHeaders(request("https://rr1---sn.googlevideo.com/audio"), session).isEmpty())
-        assertTrue(authenticatedRequestHeaders(request("https://example.com/"), session).isEmpty())
+    @Test
+    fun visionOsPlayerUsesSessionAndPlaybackUsesOnlyCapturedAgentAndBrowserHeaders() {
+        val session = YouTubeSession("SAPISID=secret")
+        val agent = YoutubeParsingHelper.getVisionOsUserAgent(org.schabi.newpipe.extractor.localization.Localization("ja", "JP"))
+        val request = playerRequest("VISIONOS", "youtubei.googleapis.com", agent)
+        val auth = authenticatedRequestHeaders(request, session)
+        assertEquals(session.cookie, auth["Cookie"])
+        assertEquals("https://www.youtube.com", auth["X-Origin"])
+        assertNotNull(auth["Authorization"])
+        val agents = mutableMapOf<String, String>()
+        captureUserAgent(request, agents)
+        val url = "https://cdn.googlevideo.com/videoplayback?itag=140&c=VISIONOS"
+        assertTrue(YoutubeParsingHelper.isVisionOsStreamingUrl(url))
+        assertEquals(mapOf(
+            "User-Agent" to agent,
+            "Origin" to "https://www.youtube.com",
+            "Referer" to "https://www.youtube.com/",
+        ), resolvePlaybackHeaders(url, agents["VISIONOS"]))
     }
 
     @Test

@@ -174,21 +174,20 @@ export const ModernLyricLineItem = memo(function ModernLyricLineItem({
 		return currentHighlightIndex.value === index
 	})
 
-	const [isVerbatim, setIsVerbatim] = useState(false)
 	const [isHighlightedRState, setIsHighlightedRState] = useState(false)
 
+	const isVerbatim =
+		enableVerbatimLyrics &&
+		item.isDynamic &&
+		item.spans.length > 0 &&
+		isHighlightedRState
+
 	useAnimatedReaction(
-		() => currentHighlightIndex.value,
-		(currentVal) => {
-			scheduleOnRN(
-				setIsVerbatim,
-				enableVerbatimLyrics &&
-					item.isDynamic &&
-					item.spans &&
-					item.spans.length > 0 &&
-					currentVal === index,
-			)
-			scheduleOnRN(setIsHighlightedRState, currentVal === index)
+		() => isHighlighted.value,
+		(highlighted, previous) => {
+			if (highlighted !== (previous ?? false)) {
+				scheduleOnRN(setIsHighlightedRState, highlighted)
+			}
 		},
 	)
 

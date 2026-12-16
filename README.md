@@ -8,14 +8,14 @@
 
 <sub>基于开源项目 <a href="https://github.com/bbplayer-app/BBPlayer">BBPlayer</a> 深度定制与二次开发</sub>
 
-[![Nightly Release](https://img.shields.io/github/v/release/xjz6626/BBPlayer?include_prereleases&style=flat-square&label=Nightly&color=7ecdf5)](https://github.com/xjz6626/BBPlayer/releases/tag/nightly)
+[![Nightly Release](https://img.shields.io/github/v/release/xjz6626/VVPlayer?include_prereleases&style=flat-square&label=Nightly&color=7ecdf5)](https://github.com/xjz6626/VVPlayer/releases/tag/nightly)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#下载与更新)
-[![License](https://img.shields.io/github/license/xjz6626/BBPlayer?style=flat-square&label=%E8%AE%B8%E5%8F%AF&color=lightgrey)](./LICENSE)
-[![Stars](https://img.shields.io/github/stars/xjz6626/BBPlayer?style=flat-square&label=Stars&color=ffcb47)](https://github.com/xjz6626/BBPlayer/stargazers)
+[![License](https://img.shields.io/github/license/xjz6626/VVPlayer?style=flat-square&label=%E8%AE%B8%E5%8F%AF&color=lightgrey)](./LICENSE)
+[![Stars](https://img.shields.io/github/stars/xjz6626/VVPlayer?style=flat-square&label=Stars&color=ffcb47)](https://github.com/xjz6626/VVPlayer/stargazers)
 
-[![下载 Nightly APK](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Nightly%20APK-GitHub%20Releases-24292f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/xjz6626/BBPlayer/releases/tag/nightly)
+[![下载 Nightly APK](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Nightly%20APK-GitHub%20Releases-24292f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/xjz6626/VVPlayer/releases/tag/nightly)
 
-[Nightly 下载](https://github.com/xjz6626/BBPlayer/releases/tag/nightly) · [问题反馈](https://github.com/xjz6626/BBPlayer/issues) · [上游项目 BBPlayer](https://github.com/bbplayer-app/BBPlayer)
+[Nightly 下载](https://github.com/xjz6626/VVPlayer/releases/tag/nightly) · [问题反馈](https://github.com/xjz6626/VVPlayer/issues) · [上游项目 BBPlayer](https://github.com/bbplayer-app/BBPlayer)
 
 </div>
 
@@ -54,7 +54,7 @@
 
 ## 下载与更新
 
-前往本仓库的 [Nightly Release](https://github.com/xjz6626/BBPlayer/releases/tag/nightly) 下载最新构建（需要 **Android 8.0** 及以上）：
+前往本仓库的 [Nightly Release](https://github.com/xjz6626/VVPlayer/releases/tag/nightly) 下载最新构建（需要 **Android 8.0** 及以上）：
 
 | 发布附件                         | 说明                                                                       |
 | -------------------------------- | -------------------------------------------------------------------------- |

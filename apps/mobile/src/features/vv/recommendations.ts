@@ -83,7 +83,7 @@ function useYouTubeDiscoverPages(
 			last.continuation && !params.includes(last.continuation)
 				? last.continuation
 				: undefined,
-		enabled: enabled && Platform.OS === 'android',
+		enabled: enabled && Platform.OS === 'android' && account !== undefined,
 		staleTime: 5 * 60 * 1000,
 	})
 }
@@ -169,7 +169,7 @@ export function useVVRecommendationsInfinite(
 
 			return result
 		},
-		enabled: needsFallback,
+		enabled: needsFallback && account !== undefined,
 		staleTime: 5 * 60 * 1000,
 	})
 
@@ -223,8 +223,10 @@ export function useVVRecommendationsInfinite(
 			...(biliEnabled && (scene === 'all' || scene === 'cn_vocaloid')
 				? [weekly.refetch()]
 				: []),
-			...(youtubeEnabled ? [home.refetch(), releases.refetch()] : []),
-			...(needsFallback ? [fallback.refetch()] : []),
+			...(youtubeEnabled && account !== undefined
+				? [home.refetch(), releases.refetch()]
+				: []),
+			...(needsFallback && account !== undefined ? [fallback.refetch()] : []),
 			taste.refetch(),
 		])
 
@@ -233,10 +235,16 @@ export function useVVRecommendationsInfinite(
 			...(biliEnabled && bili.hasNextPage && !bili.isFetching
 				? [bili.fetchNextPage()]
 				: []),
-			...(youtubeEnabled && home.hasNextPage && !home.isFetching
+			...(youtubeEnabled &&
+			account !== undefined &&
+			home.hasNextPage &&
+			!home.isFetching
 				? [home.fetchNextPage()]
 				: []),
-			...(youtubeEnabled && releases.hasNextPage && !releases.isFetching
+			...(youtubeEnabled &&
+			account !== undefined &&
+			releases.hasNextPage &&
+			!releases.isFetching
 				? [releases.fetchNextPage()]
 				: []),
 		])

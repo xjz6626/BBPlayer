@@ -164,7 +164,6 @@ const renderItem = ({
 	GenericTrack,
 	{
 		openManualMatch: (track: GenericTrack, index: number) => void
-		syncing: boolean
 	}
 >) => {
 	if (!extraData) return null
@@ -199,17 +198,22 @@ const ExternalPlaylistSyncPageInner = () => {
 		source ?? 'netease',
 	)
 
-	const {
-		setSyncing,
-		setProgress,
-		setResult,
-		reset,
-		setSessionKey,
-		clearSession,
-		syncing,
-		progress,
-		results,
-	} = useExternalPlaylistSyncStore((state) => state)
+	const setSyncing = useExternalPlaylistSyncStore((state) => state.setSyncing)
+	const setProgress = useExternalPlaylistSyncStore((state) => state.setProgress)
+	const setResult = useExternalPlaylistSyncStore((state) => state.setResult)
+	const reset = useExternalPlaylistSyncStore((state) => state.reset)
+
+	const setSessionKey = useExternalPlaylistSyncStore(
+		(state) => state.setSessionKey,
+	)
+
+	const clearSession = useExternalPlaylistSyncStore(
+		(state) => state.clearSession,
+	)
+
+	const syncing = useExternalPlaylistSyncStore((state) => state.syncing)
+	const progress = useExternalPlaylistSyncStore((state) => state.progress)
+	const results = useExternalPlaylistSyncStore((state) => state.results)
 
 	const tracks = data?.tracks ?? []
 
@@ -496,7 +500,6 @@ const ExternalPlaylistSyncPageInner = () => {
 				renderItem={renderItem}
 				extraData={{
 					openManualMatch: handleOpenManualMatch,
-					syncing,
 				}}
 				keyExtractor={keyExtractor}
 				recycleItems

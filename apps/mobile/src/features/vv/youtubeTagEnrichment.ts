@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { Platform } from 'react-native'
 
 import { classifyVocalContent } from '@/features/vv/classifier'
@@ -7,6 +7,7 @@ import {
 	stripTrailingFeatSuffix,
 	VIRTUAL_SINGERS,
 	type SingerTagInput,
+	type YouTubePlayerTags,
 } from '@/features/vv/singerTags'
 import type { UnifiedMusicTrack } from '@/features/vv/types'
 import { createYouTubeTagCache } from '@/features/vv/youtubeTagCache'
@@ -21,6 +22,57 @@ export const youtubeTagCache = createYouTubeTagCache({
 	fetch: getYouTubeVideoTags,
 })
 
+const enrichedTracks = new WeakMap<
+	UnifiedMusicTrack,
+	{
+		tags: YouTubePlayerTags
+		track: UnifiedMusicTrack
+	}
+>()
+
+function enrichTrack(
+	track: UnifiedMusicTrack,
+	cached: YouTubePlayerTags | undefined,
+): UnifiedMusicTrack {
+	if (track.source !== 'youtube' || !cached || !track.youtubeSong) return track
+	const previous = enrichedTracks.get(track)
+
+	if (previous?.tags === cached) return previous.track
+
+	const youtubeSong = {
+		...track.youtubeSong,
+		sourceTitle: cached.title || track.youtubeSong.sourceTitle,
+		keywords: [
+			...new Set([...(track.youtubeSong.keywords ?? []), ...cached.keywords]),
+		],
+		description: cached.shortDescription || track.youtubeSong.description,
+	}
+
+	const classification = classifyVocalContent({
+		...youtubeSong,
+		keywords: [...youtubeSong.keywords, youtubeSong.sourceTitle ?? ''],
+	})
+
+	const enriched = {
+		...track,
+		youtubeSong,
+		scene: classification.scene,
+		score: classification.score,
+		badges: [
+			...new Set([
+				...track.badges.filter(
+					(badge) => !['中V', '日V', '动漫', 'MV'].includes(badge),
+				),
+				...classification.badges,
+			]),
+		],
+	}
+
+	enrichedTracks.set(track, { tags: cached, track: enriched })
+
+	return enriched
+}
+
 export function useYouTubeTrackSingerTags(
 	videoId: string | undefined,
 	title: string,
@@ -28,8 +80,12 @@ export function useYouTubeTrackSingerTags(
 	eager: boolean | 'visible' = true,
 	metadata?: SingerTagInput,
 ) {
-	useSyncExternalStore(youtubeTagCache.subscribe, youtubeTagCache.snapshot)
-	const cached = videoId ? youtubeTagCache.get(videoId) : undefined
+	const cached = useSyncExternalStore(
+		(listener) =>
+			videoId ? youtubeTagCache.subscribe(videoId, listener) : () => {},
+		() => (videoId ? youtubeTagCache.snapshot(videoId) : undefined),
+	)
+
 	const hasKeywords = !!metadata?.keywords?.length
 	useEffect(() => {
 		if (!eager || !videoId || cached || Platform.OS !== 'android') return
@@ -56,10 +112,47 @@ export function useYouTubeTrackSingerTags(
 		: []
 }
 
+function createTrackTagStore(tracks: readonly UnifiedMusicTrack[]) {
+	// This adapter owns a stable aggregate snapshot for just this list. Returning
+	// a new array from getSnapshot on every read would loop useSyncExternalStore.
+	const ids = tracks.map((track) =>
+		track.source === 'youtube' ? track.youtubeSong?.videoId : undefined,
+	)
+
+	let snapshot: (YouTubePlayerTags | undefined)[] = []
+
+	return {
+		subscribe: (listener: () => void) => {
+			const unsubscribes = [...new Set(ids)].flatMap((id) =>
+				id ? [youtubeTagCache.subscribe(id, listener)] : [],
+			)
+
+			return () => {
+				for (const unsubscribe of unsubscribes) unsubscribe()
+			}
+		},
+		getSnapshot: () => {
+			const next = ids.map((id) =>
+				id ? youtubeTagCache.snapshot(id) : undefined,
+			)
+
+			if (
+				next.length !== snapshot.length ||
+				next.some((tags, index) => tags !== snapshot[index])
+			)
+				snapshot = next
+
+			return snapshot
+		},
+	}
+}
+
 export function useEnrichYouTubeTrackTags(
 	tracks: readonly UnifiedMusicTrack[],
 ): UnifiedMusicTrack[] {
-	useSyncExternalStore(youtubeTagCache.subscribe, youtubeTagCache.snapshot)
+	const store = useMemo(() => createTrackTagStore(tracks), [tracks])
+
+	const snapshots = useSyncExternalStore(store.subscribe, store.getSnapshot)
 	useEffect(() => {
 		if (Platform.OS !== 'android') return
 
@@ -79,40 +172,5 @@ export function useEnrichYouTubeTrackTags(
 		for (const id of candidates) void youtubeTagCache.load(id)
 	}, [tracks])
 
-	return tracks.map((track) => {
-		const cached =
-			track.youtubeSong && youtubeTagCache.get(track.youtubeSong.videoId)
-
-		if (track.source !== 'youtube' || !cached || !track.youtubeSong)
-			return track
-
-		const youtubeSong = {
-			...track.youtubeSong,
-			sourceTitle: cached.title || track.youtubeSong.sourceTitle,
-			keywords: [
-				...new Set([...(track.youtubeSong.keywords ?? []), ...cached.keywords]),
-			],
-			description: cached.shortDescription || track.youtubeSong.description,
-		}
-
-		const classification = classifyVocalContent({
-			...youtubeSong,
-			keywords: [...youtubeSong.keywords, youtubeSong.sourceTitle ?? ''],
-		})
-
-		return {
-			...track,
-			youtubeSong,
-			scene: classification.scene,
-			score: classification.score,
-			badges: [
-				...new Set([
-					...track.badges.filter(
-						(badge) => !['中V', '日V', '动漫', 'MV'].includes(badge),
-					),
-					...classification.badges,
-				]),
-			],
-		}
-	})
+	return tracks.map((track, index) => enrichTrack(track, snapshots[index]))
 }

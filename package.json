@@ -20,7 +20,7 @@
 		"test:e2e:doctor": "e2e doctor --target android",
 		"test:e2e:ios": "e2e run --target ios",
 		"test:e2e:list": "e2e list",
-		"type-check": "tsrs --build --noEmit"
+		"type-check": "node scripts/type-check.mjs"
 	},
 	"devDependencies": {
 		"@bbplayer/eslint-plugin": "workspace:*",

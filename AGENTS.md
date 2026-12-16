@@ -38,12 +38,12 @@ pnpm type-check             # TypeScript type checking
    - 在 `apps/mobile` 执行 `expo prebuild --clean --platform android` 生成与当前依赖版本匹配的原生工程。
    - 在 `apps/mobile/android` 执行 `./gradlew :app:assembleRelease --no-daemon`（若本次改动涉及 `packages/orpheus` 等原生模块，同时执行对应模块 `:bbplayer-orpheus:build`）。
    - 将构建出的 release APK 复制为 `bbplayer-nightly-arm64-v8a.apk`，通过 `node scripts/write-nightly-manifest.mjs` 生成 `nightly-update.json`，并通过 `git archive --format=tar.gz --prefix=BBPlayer/ --output=... "$COMMIT_SHA"` 生成对应源码归档 `bbplayer-nightly-source.tar.gz`（满足第三方 GPL 许可要求）。
-5. 更新远端 `nightly` tag 指向刚推送的完整 commit SHA（`git tag -f nightly "$COMMIT_SHA" && git push -f origin nightly`），并调用 GitHub 官方 REST API 发布到 `xjz6626/BBPlayer` 的 `nightly` Release：
+5. 更新远端 `nightly` tag 指向刚推送的完整 commit SHA（`git tag -f nightly "$COMMIT_SHA" && git push -f origin nightly`），并调用 GitHub 官方 REST API 发布到 `xjz6626/VVPlayer` 的 `nightly` Release：
    - 使用现有 HTTPS git credential（通过 `git credential fill` 获取）进行 Bearer 认证。凭据只允许保存在进程内存中；不得输出、记录、写入仓库或出现在最终回复里。通过 stdin 向 `curl --config -` 传入认证 header，避免令牌出现在命令行参数中。
-   - 查询 `GET https://api.github.com/repos/xjz6626/BBPlayer/releases/tags/nightly`；不存在时通过 `POST https://api.github.com/repos/xjz6626/BBPlayer/releases` 创建（`tag_name: "nightly"`, `prerelease: true`, `draft: false`）。
+   - 查询 `GET https://api.github.com/repos/xjz6626/VVPlayer/releases/tags/nightly`；不存在时通过 `POST https://api.github.com/repos/xjz6626/VVPlayer/releases` 创建（`tag_name: "nightly"`, `prerelease: true`, `draft: false`）。
    - 删除该 Release 上旧的 `.apk`、同名 `nightly-update.json` 与 `bbplayer-nightly-source.tar.gz` 附件。
-   - 通过 `https://uploads.github.com/repos/xjz6626/BBPlayer/releases/{release_id}/assets?name=...` 上传 `bbplayer-nightly-arm64-v8a.apk`、`nightly-update.json`、`bbplayer-nightly-source.tar.gz`。
-   - 调用 `PATCH https://api.github.com/repos/xjz6626/BBPlayer/releases/{release_id}` 更新 Release 标题、说明（包含 commit、构建时间、架构与变更摘要）并保持 `draft: false`、`prerelease: true`。
+   - 通过 `https://uploads.github.com/repos/xjz6626/VVPlayer/releases/{release_id}/assets?name=...` 上传 `bbplayer-nightly-arm64-v8a.apk`、`nightly-update.json`、`bbplayer-nightly-source.tar.gz`。
+   - 调用 `PATCH https://api.github.com/repos/xjz6626/VVPlayer/releases/{release_id}` 更新 Release 标题、说明（包含 commit、构建时间、架构与变更摘要）并保持 `draft: false`、`prerelease: true`。
 6. 查询 Release 确认三个附件均已上传完成。最终回复提供 commit 链接、Release 链接、APK 下载链接与包体大小。
 
 构建或上传失败时，应报告实际构建或 API/权限错误并停止。

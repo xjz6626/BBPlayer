@@ -62,7 +62,7 @@ async function exportLocalBackup() {
 		} else {
 			const downloadsUri = exportBackupToDownloads(
 				uri,
-				`backup-${Date.now()}.zip`,
+				`backup-${Date.now()}.vvplayer`,
 				'application/zip',
 			)
 

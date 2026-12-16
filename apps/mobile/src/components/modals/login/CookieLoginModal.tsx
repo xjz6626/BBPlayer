@@ -4,9 +4,17 @@ import { StyleSheet } from 'react-native'
 import { Dialog, Divider, Text, TextInput } from 'react-native-paper'
 
 import Button from '@/components/common/Button'
+import { dynamicFeedQueryKeys } from '@/hooks/queries/bilibili/dynamic'
 import { favoriteListQueryKeys } from '@/hooks/queries/bilibili/favorite'
+import {
+	getBilibiliRelationAccount,
+	relationQueryKeys,
+} from '@/hooks/queries/bilibili/relations'
 import { userQueryKeys } from '@/hooks/queries/bilibili/user'
-import useAppStore, { serializeCookieObject } from '@/hooks/stores/useAppStore'
+import useAppStore, {
+	parseCookieToObject,
+	serializeCookieObject,
+} from '@/hooks/stores/useAppStore'
 import { useModalStore } from '@/hooks/stores/useModalStore'
 import { toastAndLogError } from '@/utils/error-handling'
 import toast from '@/utils/toast'
@@ -34,9 +42,9 @@ export default function CookieLoginModal() {
 
 		try {
 			if (!cookie) {
-				clearBilibiliCookie()
 				await queryClient.cancelQueries()
 				queryClient.clear()
+				clearBilibiliCookie()
 				toast.success('Cookie 已清除')
 				close()
 				setIsLoading(false)
@@ -51,6 +59,24 @@ export default function CookieLoginModal() {
 				return
 			}
 
+			const parsedCookie = parseCookieToObject(inputCookie)
+
+			if (parsedCookie.isErr()) {
+				toast.error(parsedCookie.error.message)
+				setIsLoading(false)
+
+				return
+			}
+
+			const previousAccount = getBilibiliRelationAccount(
+				useAppStore.getState().bilibiliCookie,
+			)
+
+			// Stop old requests before publishing the replacement cookie to query observers.
+			await queryClient.cancelQueries()
+			queryClient.removeQueries({
+				queryKey: dynamicFeedQueryKeys.account(previousAccount),
+			})
 			const result = setBilibiliCookie(inputCookie)
 
 			if (result.isErr()) {
@@ -61,11 +87,21 @@ export default function CookieLoginModal() {
 			}
 
 			toast.success('Cookie 已更新')
-			await queryClient.cancelQueries()
-			await queryClient.invalidateQueries({
-				queryKey: favoriteListQueryKeys.all,
-			})
-			await queryClient.invalidateQueries({ queryKey: userQueryKeys.all })
+
+			const account = getBilibiliRelationAccount(
+				useAppStore.getState().bilibiliCookie,
+			)
+
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: favoriteListQueryKeys.all }),
+				queryClient.invalidateQueries({ queryKey: userQueryKeys.all }),
+				queryClient.invalidateQueries({
+					queryKey: relationQueryKeys.all(account),
+				}),
+				queryClient.invalidateQueries({
+					queryKey: relationQueryKeys.followings(account),
+				}),
+			])
 			close()
 		} catch (error) {
 			toastAndLogError('操作失败', error, 'Components.CookieLoginModal')

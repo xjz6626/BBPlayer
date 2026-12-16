@@ -163,7 +163,7 @@ export function useVVTagDiscover(
 			)
 				? { token: last.continuation, fallback: last.fallback }
 				: undefined,
-		enabled: youtubeEnabled,
+		enabled: youtubeEnabled && account !== undefined,
 		staleTime: 5 * 60 * 1000,
 	})
 
@@ -211,14 +211,17 @@ export function useVVTagDiscover(
 		refetch: () =>
 			Promise.allSettled([
 				...(biliEnabled ? [bili.refetch()] : []),
-				...(youtubeEnabled ? [youtube.refetch()] : []),
+				...(youtubeEnabled && account !== undefined ? [youtube.refetch()] : []),
 			]),
 		fetchNextPage: () =>
 			Promise.allSettled([
 				...(biliEnabled && bili.hasNextPage && !bili.isFetching
 					? [bili.fetchNextPage()]
 					: []),
-				...(youtubeEnabled && youtube.hasNextPage && !youtube.isFetching
+				...(youtubeEnabled &&
+				account !== undefined &&
+				youtube.hasNextPage &&
+				!youtube.isFetching
 					? [youtube.fetchNextPage()]
 					: []),
 			]),

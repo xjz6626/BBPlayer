@@ -37,7 +37,7 @@ async function uploadCloudBackup({ config, password }: WebDavCredentials) {
 			.replace('.', '-')
 
 		await client.uploadFile(
-			joinWebDavPath(config.directory, `backup-${timestamp}.bbplayer`),
+			joinWebDavPath(config.directory, `backup-${timestamp}.vvplayer`),
 			Uint8Array.from(bytes).buffer,
 		)
 		await saveWebDavConfig(config, password || undefined)
@@ -56,7 +56,7 @@ async function restoreCloudBackup({
 
 	const cacheFile = new File(
 		Paths.cache,
-		`bbplayer-webdav-restore-${Date.now()}-${Math.random().toString(36).slice(2)}.bbplayer`,
+		`bbplayer-webdav-restore-${Date.now()}-${Math.random().toString(36).slice(2)}.vvplayer`,
 	)
 
 	try {

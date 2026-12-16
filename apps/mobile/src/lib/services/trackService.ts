@@ -155,14 +155,13 @@ export class TrackService {
 		}
 
 		const transactionResult = ResultAsync.fromPromise(
-			(async () => {
-				// 创建 track
-				const [newTrack] = await traceSpan(
-					this.traceParent,
-					dbSpan('INSERT', 'tracks', 'track'),
-					() =>
-						this.db
-							.insert(schema.tracks)
+			traceSpan(
+				this.traceParent,
+				dbSpan('INSERT', 'tracks', 'track'),
+				async () =>
+					// Expo SQLite transactions are synchronous; do not await inside.
+					this.db.transaction((tx) => {
+						tx.insert(schema.tracks)
 							.values({
 								title: payload.title,
 								source: payload.source,
@@ -175,42 +174,47 @@ export class TrackService {
 										? payload.youtubeMetadata.videoId
 										: null,
 							})
-							.returning({ id: schema.tracks.id }),
-				)
+							.onConflictDoNothing({ target: schema.tracks.uniqueKey })
+							.run()
 
-				const trackId = newTrack.id
+						const track = tx
+							.select({ id: schema.tracks.id })
+							.from(schema.tracks)
+							.where(eq(schema.tracks.uniqueKey, uniqueKey.value))
+							.get()
 
-				// 创建元数据
-				if (payload.source === 'bilibili') {
-					await traceSpan(
-						this.traceParent,
-						dbSpan('INSERT', 'bilibili_metadata', 'bilibili_metadata'),
-						() =>
-							this.db.insert(schema.bilibiliMetadata).values({
-								trackId,
-								bvid: payload.bilibiliMetadata.bvid,
-								cid: payload.bilibiliMetadata.cid,
-								isMultiPage: payload.bilibiliMetadata.isMultiPage,
-								mainTrackTitle: payload.bilibiliMetadata.mainTrackTitle,
-								videoIsValid: payload.bilibiliMetadata.videoIsValid,
-							} satisfies BilibiliMetadataPayload & {
-								trackId: number
-							}),
-					)
-				} else if (payload.source === 'local') {
-					await traceSpan(
-						this.traceParent,
-						dbSpan('INSERT', 'local_metadata', 'local_metadata'),
-						() =>
-							this.db.insert(schema.localMetadata).values({
-								trackId,
-								localPath: payload.localMetadata.localPath,
-							}),
-					)
-				}
+						if (!track) throw new DatabaseError('创建后未能查找到 track')
+						const trackId = track.id
 
-				return trackId
-			})(),
+						if (payload.source === 'bilibili') {
+							tx.insert(schema.bilibiliMetadata)
+								.values({
+									trackId,
+									bvid: payload.bilibiliMetadata.bvid,
+									cid: payload.bilibiliMetadata.cid,
+									isMultiPage: payload.bilibiliMetadata.isMultiPage,
+									mainTrackTitle: payload.bilibiliMetadata.mainTrackTitle,
+									videoIsValid: payload.bilibiliMetadata.videoIsValid,
+								} satisfies BilibiliMetadataPayload & {
+									trackId: number
+								})
+								.onConflictDoNothing({
+									target: schema.bilibiliMetadata.trackId,
+								})
+								.run()
+						} else if (payload.source === 'local') {
+							tx.insert(schema.localMetadata)
+								.values({
+									trackId,
+									localPath: payload.localMetadata.localPath,
+								})
+								.onConflictDoNothing({ target: schema.localMetadata.trackId })
+								.run()
+						}
+
+						return trackId
+					}),
+			),
 			(e) =>
 				e instanceof ServiceError
 					? e
@@ -554,105 +558,104 @@ export class TrackService {
 		const uniqueKeys = processedPayloads.map((p) => p.uniqueKey)
 
 		return ResultAsync.fromPromise(
-			(async () => {
-				const trackValuesToInsert = processedPayloads.map(
-					({ uniqueKey, payload }) =>
-						({
-							title: payload.title,
-							artistId: payload.artistId,
-							coverUrl: payload.coverUrl,
-							duration: payload.duration,
-							uniqueKey: uniqueKey,
-							source: payload.source,
-						}) satisfies CreateTrackPayloadBase & {
-							uniqueKey: string
-							source: string
-						},
-				)
-
-				if (trackValuesToInsert.length > 0) {
-					await traceSpan(
-						this.traceParent,
-						dbSpan('INSERT', 'tracks', 'many.tracks'),
-						() =>
-							this.db
-								.insert(schema.tracks)
-								.values(trackValuesToInsert)
-								.onConflictDoNothing(),
-					)
-				}
-
-				const allTracks = await traceSpan(
-					this.traceParent,
-					dbSpan('SELECT', 'tracks', 'many.tracks'),
-					() =>
-						this.db.query.tracks.findMany({
-							where: and(inArray(schema.tracks.uniqueKey, uniqueKeys)),
-							columns: {
-								id: true,
-								uniqueKey: true,
-							},
-						}),
-				)
-
-				const finalUniqueKeyToIdMap = new Map(
-					allTracks.map((t) => [t.uniqueKey, t.id]),
-				)
-
-				if (finalUniqueKeyToIdMap.size !== uniqueKeys.length) {
-					throw new DatabaseError(
-						'创建或查找 tracks 后数据不一致，部分 track 未能成功写入或查询。',
-					)
-				}
-
-				switch (source) {
-					case 'bilibili': {
-						const bilibiliMetadataValues = processedPayloads.map(
-							({ uniqueKey, payload }) => {
-								const trackId = finalUniqueKeyToIdMap.get(uniqueKey)
-
-								if (!trackId) {
-									throw new ServiceError(
-										`该错误不应该出现，无法为 ${uniqueKey} 找到 trackId`,
-									)
-								}
-
-								return {
-									trackId,
-									...(payload as CreateBilibiliTrackPayload).bilibiliMetadata,
-								}
-							},
+			traceSpan(
+				this.traceParent,
+				dbSpan('INSERT', 'tracks', 'many.tracks'),
+				async () =>
+					this.db.transaction((tx) => {
+						const trackValuesToInsert = processedPayloads.map(
+							({ uniqueKey, payload }) =>
+								({
+									title: payload.title,
+									artistId: payload.artistId,
+									coverUrl: payload.coverUrl,
+									duration: payload.duration,
+									uniqueKey: uniqueKey,
+									source: payload.source,
+									youtubeVideoId:
+										payload.source === 'youtube'
+											? payload.youtubeMetadata.videoId
+											: null,
+								}) satisfies CreateTrackPayloadBase & {
+									uniqueKey: string
+									source: string
+									youtubeVideoId: string | null
+								},
 						)
 
-						if (bilibiliMetadataValues.length > 0) {
-							await traceSpan(
-								this.traceParent,
-								dbSpan('INSERT', 'bilibili_metadata', 'many.bilibili_metadata'),
-								() =>
-									this.db
-										.insert(schema.bilibiliMetadata)
-										.values(bilibiliMetadataValues)
-										.onConflictDoNothing(),
+						if (trackValuesToInsert.length > 0) {
+							tx.insert(schema.tracks)
+								.values(trackValuesToInsert)
+								.onConflictDoNothing()
+								.run()
+						}
+
+						const allTracks = tx
+							.select({
+								id: schema.tracks.id,
+								uniqueKey: schema.tracks.uniqueKey,
+							})
+							.from(schema.tracks)
+							.where(inArray(schema.tracks.uniqueKey, uniqueKeys))
+							.all()
+
+						const finalUniqueKeyToIdMap = new Map(
+							allTracks.map((t) => [t.uniqueKey, t.id]),
+						)
+
+						if (finalUniqueKeyToIdMap.size !== uniqueKeys.length) {
+							throw new DatabaseError(
+								'创建或查找 tracks 后数据不一致，部分 track 未能成功写入或查询。',
 							)
 						}
 
-						break
-					}
+						switch (source) {
+							case 'bilibili': {
+								const bilibiliMetadataValues = processedPayloads.map(
+									({ uniqueKey, payload }) => {
+										const trackId = finalUniqueKeyToIdMap.get(uniqueKey)
 
-					case 'local': {
-						throw createNotImplementedError('处理 local source 的逻辑尚未实现')
-					}
-				}
+										if (!trackId) {
+											throw new ServiceError(
+												`该错误不应该出现，无法为 ${uniqueKey} 找到 trackId`,
+											)
+										}
 
-				const orderedMap = new Map<string, number>()
+										return {
+											trackId,
+											...(payload as CreateBilibiliTrackPayload)
+												.bilibiliMetadata,
+										}
+									},
+								)
 
-				for (const uniqueKey of uniqueKeys) {
-					// 前面做过一致性检查了，这里不可能不存在
-					orderedMap.set(uniqueKey, finalUniqueKeyToIdMap.get(uniqueKey)!)
-				}
+								if (bilibiliMetadataValues.length > 0) {
+									tx.insert(schema.bilibiliMetadata)
+										.values(bilibiliMetadataValues)
+										.onConflictDoNothing()
+										.run()
+								}
 
-				return orderedMap
-			})(),
+								break
+							}
+
+							case 'local': {
+								throw createNotImplementedError(
+									'处理 local source 的逻辑尚未实现',
+								)
+							}
+						}
+
+						const orderedMap = new Map<string, number>()
+
+						for (const uniqueKey of uniqueKeys) {
+							// 前面做过一致性检查了，这里不可能不存在
+							orderedMap.set(uniqueKey, finalUniqueKeyToIdMap.get(uniqueKey)!)
+						}
+
+						return orderedMap
+					}),
+			),
 			(e) =>
 				e instanceof ServiceError
 					? e

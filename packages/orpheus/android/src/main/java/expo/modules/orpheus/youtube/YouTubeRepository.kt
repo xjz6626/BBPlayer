@@ -11,6 +11,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -99,6 +100,17 @@ internal fun mergePlaybackHeaders(existing: Map<String, String>, playback: Map<S
         !it.equals("User-Agent", true) && !it.equals("Origin", true) && !it.equals("Referer", true)
     } + playback
 
+private const val PLAYER_PATH = "/youtubei/v1/player"
+private val authenticatedClients = setOf("WEB", "WEB_REMIX", "MWEB", "VISIONOS")
+
+private fun Request.innertubeClientName(): String? = dataToSend()?.let { data ->
+    runCatching {
+        YouTubeMusicClient.json.parseToJsonElement(data.toString(Charsets.UTF_8)).jsonObject["context"]
+            ?.jsonObject?.get("client")?.jsonObject?.get("clientName")?.jsonPrimitive?.content
+    }.getOrNull()
+} ?: headers().entries.firstOrNull { it.key.equals("X-Youtube-Client-Name", true) }
+    ?.value?.firstOrNull()?.let { if (it == "1") "WEB" else it }
+
 /** Public music search and expiring audio URLs; no account cookies are shared with Bilibili. */
 object YouTubeRepository {
     private val json = Json { ignoreUnknownKeys = true }
@@ -126,9 +138,12 @@ object YouTubeRepository {
                     builder.removeHeader(name)
                     values.forEach { builder.addHeader(name, it) }
                 }
-                authenticatedRequestHeaders(request, authenticatedSession.get())
-                    .forEach { (name, value) -> builder.header(name, value) }
-                captureUserAgent(request)
+                val authHeaders = authenticatedRequestHeaders(request, authenticatedSession.get())
+                authHeaders.forEach { (name, value) -> builder.header(name, value) }
+                if (authHeaders.isNotEmpty() && request.url().toHttpUrlOrNull()?.encodedPath == PLAYER_PATH) {
+                    Timber.i("YouTube player auth attached clientName=%s", request.innertubeClientName())
+                }
+                extractionUserAgents.get()?.let { captureUserAgent(request, it) }
                 val body = request.dataToSend()?.toRequestBody()
                     ?: if (request.httpMethod() in listOf("POST", "PUT", "PATCH")) ByteArray(0).toRequestBody() else null
                 builder.method(request.httpMethod(), body)
@@ -182,22 +197,6 @@ object YouTubeRepository {
 
     fun prefetchAudio(videoId: String) {
         if (videoIdPattern.matches(videoId)) audioCache.prefetch(videoId)
-    }
-
-    private fun captureUserAgent(request: Request) {
-        val agents = extractionUserAgents.get() ?: return
-        val url = request.url().toHttpUrlOrNull() ?: return
-        if (url.host != "youtube.com" && !url.host.endsWith(".youtube.com") &&
-            url.host != "googlevideo.com" && !url.host.endsWith(".googlevideo.com")) return
-        val agent = request.headers().entries.firstOrNull { it.key.equals("User-Agent", true) }
-            ?.value?.firstOrNull()?.takeIf { it.isNotBlank() && it != "Mozilla/5.0" } ?: return
-        val client = url.queryParameter("c") ?: runCatching {
-            request.dataToSend()?.toString(Charsets.UTF_8)?.let { body ->
-                json.parseToJsonElement(body).jsonObject["context"]?.jsonObject
-                    ?.get("client")?.jsonObject?.get("clientName")?.jsonPrimitive?.content
-            }
-        }.getOrNull()
-        if (client != null) agents[client.uppercase(java.util.Locale.ROOT)] = agent
     }
 
     private fun extractAudio(videoId: String): YouTubeAudio {
@@ -264,22 +263,32 @@ internal fun botConfirmationMessage(loggedIn: Boolean): String = if (loggedIn) {
     "当前代理节点 IP 触发 YouTube 风控，请切换代理节点或登录 YouTube Music"
 }
 
+// NewPipe v0.27.1 sends the VISIONOS player POST to the YouTube API host.
+private fun HttpUrl.isYouTubePlayerApi() = isHttps && host == "youtubei.googleapis.com" &&
+    port == 443 && encodedPath == PLAYER_PATH
+
+internal fun captureUserAgent(request: Request, agents: MutableMap<String, String>) {
+    val url = request.url().toHttpUrlOrNull() ?: return
+    if (url.host != "youtube.com" && !url.host.endsWith(".youtube.com") &&
+        url.host != "googlevideo.com" && !url.host.endsWith(".googlevideo.com") && !url.isYouTubePlayerApi()) return
+    val agent = request.headers().entries.firstOrNull { it.key.equals("User-Agent", true) }
+        ?.value?.firstOrNull()?.takeIf { it.isNotBlank() && it != "Mozilla/5.0" } ?: return
+    val client = url.queryParameter("c") ?: request.innertubeClientName() ?: return
+    agents[client.uppercase(java.util.Locale.ROOT)] = agent
+}
+
 internal fun authenticatedRequestHeaders(request: Request, session: YouTubeSession?): Map<String, String> {
     if (session == null || YouTubeMusicClient.authCookie(session.cookie) == null) return emptyMap()
     val url = request.url().toHttpUrlOrNull() ?: return emptyMap()
-    if (url.host !in setOf("youtube.com", "www.youtube.com", "music.youtube.com")) return emptyMap()
-    val innertube = url.encodedPath.startsWith("/youtubei/")
-    if (innertube) {
-        val clientName = request.dataToSend()?.toString(Charsets.UTF_8)?.let { body ->
-            runCatching {
-                YouTubeMusicClient.json.parseToJsonElement(body).jsonObject["context"]
-                    ?.jsonObject?.get("client")?.jsonObject?.get("clientName")?.jsonPrimitive?.content
-            }.getOrNull()
-        } ?: request.headers().entries.firstOrNull { it.key.equals("X-Youtube-Client-Name", true) }
-            ?.value?.firstOrNull()?.let { if (it == "1") "WEB" else it }
-        if (clientName != "WEB") return emptyMap()
+    if (!url.isHttps || url.port != 443) return emptyMap()
+    val clientName = if (url.encodedPath.startsWith("/youtubei/")) {
+        request.innertubeClientName()?.takeIf { it in authenticatedClients } ?: return emptyMap()
+    } else null
+    val origin = when {
+        url.host in setOf("youtube.com", "www.youtube.com", "music.youtube.com") -> "https://${url.host}"
+        url.isYouTubePlayerApi() && request.httpMethod() == "POST" && clientName == "VISIONOS" -> "https://www.youtube.com"
+        else -> return emptyMap()
     }
-    val origin = "https://${url.host}"
     return buildMap {
         put("Cookie", session.cookie)
         put("Authorization", YouTubeMusicClient.authorization(session.cookie, origin))

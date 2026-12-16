@@ -281,17 +281,28 @@ export async function fetchYouTubeDynamicPageWith(
 		}
 	}
 
-	const list = await dependencies.subscribedArtists()
-	signal?.throwIfAborted()
+	const listPromise = dependencies.subscribedArtists()
 
 	const subscriptions = async (): Promise<UnifiedDynamicPage> => {
+		// The first feed request does not need the followed-artist whitelist.
+		const [list, firstPage] = await Promise.all([
+			listPromise,
+			dependencies.browse('FEsubscriptions', cursor),
+		])
+
+		signal?.throwIfAborted()
 		const entries = new Map<string, UnifiedDynamicEntry>()
 		const seen = new Set<string>(cursor ? [cursor] : [])
 		let next = cursor
 
 		for (let round = 0; round < MAX_AUTO_FETCH_PAGES; round++) {
 			signal?.throwIfAborted()
-			const page = await dependencies.browse('FEsubscriptions', next)
+
+			const page =
+				round === 0
+					? firstPage
+					: await dependencies.browse('FEsubscriptions', next)
+
 			signal?.throwIfAborted()
 
 			for (const item of page.items) {
@@ -335,6 +346,7 @@ export async function fetchYouTubeDynamicPageWith(
 	signal?.throwIfAborted()
 
 	if (feed.status === 'rejected') throw feed.reason
+	const list = await listPromise
 	const entries = new Map(feed.value.items.map((entry) => [entry.id, entry]))
 
 	if (releases.status === 'fulfilled' && releases.value) {

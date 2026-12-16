@@ -4,11 +4,16 @@ import test from 'node:test'
 import { tsModuleLoader } from '../../../test/loadTsModule.mjs'
 
 const {
-	createYouTubeTagCache: create,
 	YOUTUBE_TAG_TTL,
 	YOUTUBE_EMPTY_TAG_TTL,
 	YOUTUBE_TAG_CACHE_LIMIT,
+	YOUTUBE_TAG_PERSIST_DELAY,
 } = tsModuleLoader()('features/vv/youtubeTagCache.ts')
+
+const create = (dependencies) =>
+	tsModuleLoader()('features/vv/youtubeTagCache.ts').createYouTubeTagCache(
+		dependencies,
+	)
 
 const tags = {
 	title: '新曲 (feat. 初音ミク)',
@@ -19,7 +24,7 @@ const tags = {
 
 const tick = () => new Promise(setImmediate)
 
-test('cache provides synchronous persisted metadata and enforces TTL and corruption guards', () => {
+void test('cache provides synchronous persisted metadata and enforces TTL and corruption guards', () => {
 	const now = 2 * YOUTUBE_TAG_TTL
 
 	const cache = create({
@@ -53,7 +58,8 @@ test('cache provides synchronous persisted metadata and enforces TTL and corrupt
 		)
 })
 
-test('one shared queue deduplicates requests, caps concurrency at two and notifies subscribers', async () => {
+void test('one shared queue deduplicates requests, caps concurrency at two and only notifies matching subscribers', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
 	const resolves = []
 	const calls = []
 	let persisted
@@ -71,7 +77,9 @@ test('one shared queue deduplicates requests, caps concurrency at two and notifi
 	})
 
 	let notifications = 0
-	const unsubscribe = cache.subscribe(() => notifications++)
+	const unsubscribe = cache.subscribe('MTXs3LIAE24', () => notifications++)
+	let unrelated = 0
+	cache.subscribe('ccccccccccc', () => unrelated++)
 	const first = cache.load('MTXs3LIAE24')
 	assert.equal(cache.load('MTXs3LIAE24'), first)
 	const second = cache.load('aaaaaaaaaaa')
@@ -84,16 +92,21 @@ test('one shared queue deduplicates requests, caps concurrency at two and notifi
 	resolves[1](tags)
 	resolves[2](tags)
 	await Promise.all([second, third])
-	assert.equal(notifications, 3)
-	assert.equal(cache.snapshot(), 3)
+	assert.equal(notifications, 1)
+	assert.equal(unrelated, 0)
+	assert.equal(cache.snapshot('MTXs3LIAE24'), tags)
+	assert.equal(cache.snapshot('MTXs3LIAE24'), cache.snapshot('MTXs3LIAE24'))
 	await cache.load('MTXs3LIAE24')
 	assert.equal(calls.length, 3)
+	assert.equal(persisted, undefined)
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY)
 	assert.equal(JSON.parse(persisted).length, 3)
 	assert.equal(JSON.parse(persisted)[0].tags.title, tags.title)
 	unsubscribe()
 })
 
-test('empty metadata expires after fifteen minutes and never survives in persisted storage', async () => {
+void test('empty metadata expires after fifteen minutes and never survives in persisted storage', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
 	let now = 1
 	let calls = 0
 	const writes = []
@@ -136,13 +149,15 @@ test('empty metadata expires after fifteen minutes and never survives in persist
 	await cache.load('00000000001')
 	assert.equal(calls, 2)
 	await cache.load('00000000003')
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY)
 	assert.deepEqual(
 		writes.at(-1).map((entry) => entry.id),
 		['00000000003'],
 	)
 })
 
-test('title-only metadata is useful and retains the full cache TTL', async () => {
+void test('title-only metadata is useful and retains the full cache TTL', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
 	let now = 1
 	let persisted
 
@@ -163,6 +178,7 @@ test('title-only metadata is useful and retains the full cache TTL', async () =>
 	})
 
 	await cache.load('00000000001')
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY)
 	now += YOUTUBE_EMPTY_TAG_TTL
 	assert.equal(cache.get('00000000001'), titleOnly)
 	assert.equal(JSON.parse(persisted)[0].tags.title, titleOnly.title)
@@ -170,7 +186,7 @@ test('title-only metadata is useful and retains the full cache TTL', async () =>
 	assert.equal(cache.get('00000000001'), undefined)
 })
 
-test('a full waiting queue drops oldest unstarted jobs, resolves them and allows retry', async () => {
+void test('a full waiting queue drops oldest unstarted jobs, resolves them and allows retry', async () => {
 	const calls = []
 	const releases = []
 
@@ -202,7 +218,8 @@ test('a full waiting queue drops oldest unstarted jobs, resolves them and allows
 	assert.deepEqual(calls, [...ids.slice(0, 2), ...ids.slice(5), ids[2]])
 })
 
-test('LRU keeps recently used songs within 500 entries and expiration triggers refetch', async () => {
+void test('LRU keeps recently used songs within 500 entries and expiration triggers refetch', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
 	let now = 1
 	let persisted
 	let calls = 0
@@ -229,6 +246,7 @@ test('LRU keeps recently used songs within 500 entries and expiration triggers r
 
 	cache.get('00000000000')
 	await cache.load('MTXs3LIAE24')
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY)
 	assert(cache.get('00000000000'))
 	assert.equal(cache.get('00000000001'), undefined)
 	assert.equal(JSON.parse(persisted).length, 500)
@@ -238,7 +256,8 @@ test('LRU keeps recently used songs within 500 entries and expiration triggers r
 	assert.equal(calls, 2)
 })
 
-test('failures are silent, rate limited and recover after cooldown; storage failure retains memory', async () => {
+void test('failures are silent, rate limited and recover after cooldown; storage failure retains memory', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
 	let calls = 0
 	let now = 0
 
@@ -260,7 +279,40 @@ test('failures are silent, rate limited and recover after cooldown; storage fail
 	assert.equal(calls, 1)
 	now += 5 * 60 * 1000
 	assert.equal((await cache.load('MTXs3LIAE24')).author, 'P主')
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY)
 	assert(cache.get('MTXs3LIAE24'))
 	assert.equal(await cache.load('invalid'), undefined)
 	assert.equal(calls, 2)
+})
+
+void test('a burst batches persistence while metadata and subscriptions update immediately', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
+	const writes = []
+
+	const cache = create({
+		read: () => undefined,
+		write: (value) => writes.push(JSON.parse(value)),
+		fetch: async () => tags,
+	})
+
+	let notifications = 0
+	const unsubscribe = cache.subscribe('00000000000', () => notifications++)
+	await Promise.all(
+		Array.from({ length: 10 }, (_, n) =>
+			cache.load(String(n).padStart(11, '0')),
+		),
+	)
+	assert.equal(cache.snapshot('00000000000'), tags)
+	assert.equal(notifications, 1)
+	assert.equal(writes.length, 0)
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY - 1)
+	assert.equal(writes.length, 0)
+	t.mock.timers.tick(1)
+	assert.equal(writes.length, 1)
+	assert.equal(writes[0].length, 10)
+	unsubscribe()
+	await cache.load('00000000010')
+	t.mock.timers.tick(YOUTUBE_TAG_PERSIST_DELAY)
+	assert.equal(writes.length, 2)
+	assert.equal(notifications, 1)
 })

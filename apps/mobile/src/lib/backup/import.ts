@@ -4,14 +4,20 @@ import * as SQLite from 'expo-sqlite'
 import JSZip from 'jszip'
 
 import { restorePlaybackContextState } from '@/hooks/stores/playbackContextStore'
+import {
+	mergeDesktopAppStorage,
+	restoreDesktopManifestToSqlite,
+} from '@/lib/backup/desktopImport'
+import {
+	BACKUP_VERSION,
+	isDesktopBackupManifest,
+	type AnyBackupManifest,
+} from '@/lib/backup/types'
 import { expoDb } from '@/lib/db/db'
 import { clearLegacyMigrationKeys } from '@/lib/db/migrations'
 import log from '@/utils/log'
 import { storage } from '@/utils/mmkv'
 import { getStartupScreen, setStartupScreen } from '@/utils/startup-screen'
-
-import { BACKUP_VERSION } from './types'
-import type { BackupManifest } from './types'
 
 const logger = log.extend('backup.import')
 let restoreInProgress = false
@@ -45,12 +51,27 @@ async function performRestoreBackup(filePath: string): Promise<void> {
 	}
 
 	const manifestJson = await manifestEntry.async('string')
-	const manifest: BackupManifest = JSON.parse(manifestJson)
+	// SAFETY: The version and app select the restore path. Desktop fields are validated before import.
+	const manifest = JSON.parse(manifestJson) as AnyBackupManifest
 
 	if (manifest.version !== BACKUP_VERSION) {
 		throw new Error(
 			`不支持的备份版本：${String(manifest.version)}。旧版本备份无法安全导入，请使用当前版本重新导出备份。`,
 		)
+	}
+
+	if (isDesktopBackupManifest(manifest)) {
+		const merged = mergeDesktopAppStorage(
+			storage.getString('app-storage'),
+			manifest,
+		)
+
+		restoreDesktopManifestToSqlite(expoDb, manifest)
+		storage.set('app-storage', merged)
+		await restoreYouTubeAccount(manifest.youtubeAccount)
+		logger.info('backup.desktop.restored')
+
+		return
 	}
 
 	const dbEntry = zip.file('database.db')
@@ -91,7 +112,24 @@ async function performRestoreBackup(filePath: string): Promise<void> {
 	logger.info('backup.mmkv.restored')
 
 	Orpheus.importData(manifest.orpheus)
+
+	await restoreYouTubeAccount(manifest.youtubeAccount)
 	logger.info('backup.player.restored')
+}
+
+async function restoreYouTubeAccount(
+	account: AnyBackupManifest['youtubeAccount'],
+) {
+	if (account?.rawSessionJson || account?.cookie) {
+		const sessionJson =
+			account.rawSessionJson ?? JSON.stringify({ cookie: account.cookie })
+
+		try {
+			await Orpheus.importYouTubeMusicSessionJson(sessionJson)
+		} catch (error) {
+			logger.warning('backup.youtube_account.restore_failed', {}, error)
+		}
+	}
 }
 
 /** Validate a staged snapshot and atomically copy it into an open database. */

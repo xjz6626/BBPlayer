@@ -11,7 +11,9 @@ import { returnOrThrowAsync } from '@/utils/neverthrow-utils'
 const sessionIds = new WeakMap<Record<string, string>, string>()
 let nextSessionId = 0
 
-function getRelationAccount(cookie: Record<string, string> | null) {
+export function getBilibiliRelationAccount(
+	cookie: Record<string, string> | null,
+) {
 	if (!cookie) return null
 
 	if (cookie.DedeUserID) return cookie.DedeUserID
@@ -26,12 +28,16 @@ function getRelationAccount(cookie: Record<string, string> | null) {
 	return sessionId
 }
 
-export const useBilibiliRelationAccount = () =>
-	useAppStore((state) => getRelationAccount(state.bilibiliCookie))
+export const useBilibiliRelationAccount = () => {
+	const cookie = useAppStore((state) => state.bilibiliCookie)
+
+	return getBilibiliRelationAccount(cookie)
+}
 
 export const relationQueryKeys = {
+	all: (account: string | null) => ['bilibili', 'relations', account] as const,
 	relation: (account: string | null, mid: number) =>
-		['bilibili', 'relations', account, mid] as const,
+		[...relationQueryKeys.all(account), mid] as const,
 	followings: (account: string | null) =>
 		['bilibili', 'followings', account] as const,
 	groups: (account: string | null) =>

@@ -9,17 +9,17 @@ import { plain, tsModuleLoader } from '../../../test/loadTsModule.mjs'
 const { normalizeRadioQueueLength, normalizeTrackRadioQueueLength } =
 	tsModuleLoader()('constants/radioQueueLength.ts')
 
-test('radio queue length accepts presets and defaults missing or invalid values to 20', () => {
-	for (const length of [10, 20, 30, 40, 50]) {
+void test('radio queue length accepts presets and defaults missing or invalid values to 20', () => {
+	for (const length of [10, 15, 20, 25, 30, 40, 50, 60]) {
 		assert.equal(normalizeRadioQueueLength(length), length)
 	}
 
-	for (const value of [undefined, null, '30', 9, 51, 15, 20.5, NaN, Infinity]) {
+	for (const value of [undefined, null, '30', 9, 51, 16, 20.5, NaN, Infinity]) {
 		assert.equal(normalizeRadioQueueLength(value), 20)
 	}
 })
 
-test('track radio queue length accepts integers 1 through 10 and defaults invalid values to 5', () => {
+void test('track radio queue length accepts integers 1 through 10 and defaults invalid values to 5', () => {
 	for (let length = 1; length <= 10; length++) {
 		assert.equal(normalizeTrackRadioQueueLength(length), length)
 	}
@@ -29,10 +29,11 @@ test('track radio queue length accepts integers 1 through 10 and defaults invali
 	}
 })
 
-test('settings hydration preserves saved queue lengths and defaults older or invalid values', () => {
+void test('settings hydration preserves saved queue lengths and defaults older or invalid values', () => {
 	for (const [saved, trackSaved, expected, trackExpected] of [
 		[undefined, undefined, 20, 5],
-		[15, 11, 20, 5],
+		[16, 11, 20, 5],
+		[15, 11, 15, 5],
 		[40, 4, 40, 4],
 	]) {
 		const load = tsModuleLoader({
@@ -255,7 +256,7 @@ function setup({
 	}
 }
 
-test('track radio caps Bilibili songs at its setting or explicit limit', async () => {
+void test('track radio caps Bilibili songs at its setting or explicit limit', async () => {
 	const { startTrackRadio, bilibiliSeed, queue } = setup({
 		length: 30,
 		trackLength: 10,
@@ -272,7 +273,7 @@ test('track radio caps Bilibili songs at its setting or explicit limit', async (
 	assert.equal(queue[0].tracks[0].uniqueKey, 'bilibili::BV1')
 })
 
-test('track radio follows YouTube continuations until its configured limit is reached', async () => {
+void test('track radio follows YouTube continuations until its configured limit is reached', async () => {
 	const { startTrackRadio, youtubeSeed, queue, requests } = setup({
 		length: 30,
 		trackLength: 10,
@@ -292,7 +293,7 @@ test('track radio follows YouTube continuations until its configured limit is re
 	)
 })
 
-test('track radio stops after three additional YouTube pages', async () => {
+void test('track radio stops after three additional YouTube pages', async () => {
 	const { startTrackRadio, youtubeSeed, queue, requests } = setup({
 		length: 50,
 		trackLength: 50,
@@ -305,7 +306,7 @@ test('track radio stops after three additional YouTube pages', async () => {
 	assert.equal(queue[0].tracks.length, 4)
 })
 
-test('track radio and VV mix read independent queue lengths', async () => {
+void test('track radio and VV mix read independent queue lengths', async () => {
 	const { startTrackRadio, startVVMixRadio, bilibiliSeed, youtubeSeed, queue } =
 		setup({
 			length: 30,
@@ -323,7 +324,7 @@ test('track radio and VV mix read independent queue lengths', async () => {
 	)
 })
 
-test('VV mix interleaves sources, fills from the larger source and applies the final cap', async () => {
+void test('VV mix interleaves sources, fills from the larger source and applies the final cap', async () => {
 	const { startVVMixRadio, bilibiliSeed, youtubeSeed, queue, requests } = setup(
 		{
 			length: 40,
@@ -360,7 +361,7 @@ test('VV mix interleaves sources, fills from the larger source and applies the f
 	assert(sources.slice(5).every((source) => source === 'youtube'))
 })
 
-test('VV mix keeps unclassified YouTube songs when Bilibili fills the scene', async () => {
+void test('VV mix keeps unclassified YouTube songs when Bilibili fills the scene', async () => {
 	const { startVVMixRadio, bilibiliSeed, youtubeSeed, queue } = setup({
 		videos: sample(10, (id) => ({ ...video(id), title: `洛天依 ${id}` })),
 		getRadioPage: () => ({
@@ -382,7 +383,7 @@ test('VV mix keeps unclassified YouTube songs when Bilibili fills the scene', as
 	}
 })
 
-test('VV retries empty and failed seeds for both sources and records the contributing seeds', async () => {
+void test('VV retries empty and failed seeds for both sources and records the contributing seeds', async () => {
 	const bilibiliRequests = []
 
 	const radio = setup({
@@ -426,7 +427,7 @@ test('VV retries empty and failed seeds for both sources and records the contrib
 	)
 })
 
-test('VV leaves seed history untouched when queue creation fails', async () => {
+void test('VV leaves seed history untouched when queue creation fails', async () => {
 	const radio = setup({ videos: [video(1)], addToQueue: async () => false })
 
 	await assert.rejects(
@@ -436,7 +437,7 @@ test('VV leaves seed history untouched when queue creation fails', async () => {
 	assert.equal(radio.stored.size, 0)
 })
 
-test('weighted seeds apply all recency boundaries and sample distinct seeds', () => {
+void test('weighted seeds apply all recency boundaries and sample distinct seeds', () => {
 	const { pickWeightedSeeds, makeYouTubeSeed } = setup()
 	const used = makeYouTubeSeed(1)
 	const fresh = makeYouTubeSeed(2)
@@ -502,7 +503,7 @@ test('weighted seeds apply all recency boundaries and sample distinct seeds', ()
 	)
 })
 
-test('recent seed history keeps the newest 200 entries and prunes entries older than 30 days', () => {
+void test('recent seed history keeps the newest 200 entries and prunes entries older than 30 days', () => {
 	const {
 		recordRecentRadioSeeds,
 		getRecentRadioSeeds,
@@ -530,7 +531,7 @@ test('recent seed history keeps the newest 200 entries and prunes entries older 
 	assert.equal(getRecentRadioSeeds(now + 30 * day).length, 2)
 })
 
-test('all-time radio history filters by source and positive plays before limiting unique tracks', async (t) => {
+void test('all-time radio history filters by source and positive plays before limiting unique tracks', async (t) => {
 	const sqlite = new DatabaseSync(':memory:')
 	t.after(() => sqlite.close())
 	sqlite.exec(`
@@ -585,7 +586,7 @@ test('all-time radio history filters by source and positive plays before limitin
 	)
 })
 
-test('VV samples six distinct Bilibili favorite folders in parallel and combines them with history', async () => {
+void test('VV samples six distinct Bilibili favorite folders in parallel and combines them with history', async () => {
 	const folders = sample(9, (id) => ({ id, media_count: 20 * id + 1 }))
 	const requests = []
 	const pending = []
@@ -659,7 +660,7 @@ test('VV samples six distinct Bilibili favorite folders in parallel and combines
 	assert.equal(radio.getRecentRadioSeeds()[0].key, 'bilibili::BV42')
 })
 
-test('VV combines YouTube Liked Songs and two user playlists with history and fallback seeds', async () => {
+void test('VV combines YouTube Liked Songs and two user playlists with history and fallback seeds', async () => {
 	const history = { youtube: [] }
 	const playlistIds = ['VLPLmine', 'VLPLother', 'VLPLthird']
 

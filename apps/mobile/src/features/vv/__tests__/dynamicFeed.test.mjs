@@ -171,7 +171,7 @@ function engine(pages, releases = page(), artistPages = new Map()) {
 
 const ids = (entries) => Array.from(entries, (entry) => entry.id)
 
-test('subscription feed crosses a noisy page and preserves metadata within its two-page budget', async () => {
+void test('subscription feed crosses a noisy page and preserves metadata within its two-page budget', async () => {
 	assert.equal(TARGET_ITEMS_PER_PAGE, 10)
 	assert.equal(MAX_AUTO_FETCH_PAGES, 2)
 
@@ -211,7 +211,7 @@ test('subscription feed crosses a noisy page and preserves metadata within its t
 	assert(result.items[0].badges.includes('日V'))
 })
 
-test('automatic filling stops after two subscription requests and returns an unconsumed next cursor', async () => {
+void test('automatic filling stops after two subscription requests and returns an unconsumed next cursor', async () => {
 	const api = engine(
 		new Map([
 			[null, page(noise('n1'), 'p2')],
@@ -228,7 +228,7 @@ test('automatic filling stops after two subscription requests and returns an unc
 	assert.deepEqual(api.artistBrowseCalls, [{ id: 'UCdeco', cursor: null }])
 })
 
-test('repeated continuation cycles and self-repeating subsequent cursors terminate safely', async () => {
+void test('repeated continuation cycles and self-repeating subsequent cursors terminate safely', async () => {
 	const api = engine(
 		new Map([
 			[null, page(songs('a', 2), 'p2')],
@@ -249,7 +249,7 @@ test('repeated continuation cycles and self-repeating subsequent cursors termina
 	assert.equal(next.releaseCalls, 0)
 })
 
-test('duplicate songs never count toward the page filling target', async () => {
+void test('duplicate songs never count toward the page filling target', async () => {
 	const api = engine(
 		new Map([
 			[
@@ -269,7 +269,7 @@ test('duplicate songs never count toward the page filling target', async () => {
 	assert.equal(result.continuation, 'p3')
 })
 
-test('disabling noise filtering retains followed live/short uploads while still rejecting other channels', async () => {
+void test('disabling noise filtering retains followed live/short uploads while still rejecting other channels', async () => {
 	const api = engine(
 		new Map([
 			[
@@ -295,7 +295,7 @@ test('disabling noise filtering retains followed live/short uploads while still 
 	assert.deepEqual(ids(result.items), ['youtube::live', 'youtube::short'])
 })
 
-test('first-page releases match followed credits, include Topic tracks, albums and playlists, and deduplicate', async () => {
+void test('first-page releases match followed credits, include Topic tracks, albums and playlists, and deduplicate', async () => {
 	const releaseSong = song('topic', {
 		artistChannelId: 'UCtopic',
 		artistName: 'DECO*27 - Topic',
@@ -359,7 +359,7 @@ test('first-page releases match followed credits, include Topic tracks, albums a
 	)
 })
 
-test('release failure leaves subscription timeline usable and both requests start in parallel', async () => {
+void test('release failure leaves subscription timeline usable and both requests start in parallel', async () => {
 	const calls = []
 	let resolveFeed
 
@@ -387,7 +387,7 @@ test('release failure leaves subscription timeline usable and both requests star
 	assert.deepEqual(ids((await pending).items), ['youtube::ok'])
 })
 
-test('sparse first page fetches at most four artist pages concurrently and merges sorted unique releases despite an artist failure', async () => {
+void test('sparse first page fetches at most four artist pages concurrently and merges sorted unique releases despite an artist failure', async () => {
 	const list = artists()
 	list.artists = Array.from({ length: 5 }, (_, index) => ({
 		...followedArtist,
@@ -463,7 +463,7 @@ test('sparse first page fetches at most four artist pages concurrently and merge
 	assert.equal(result.continuation, null)
 })
 
-test('artist fallback is skipped for subsequent pages and empty following lists', async () => {
+void test('artist fallback is skipped for subsequent pages and empty following lists', async () => {
 	const subsequent = engine(new Map([['next', page()]]))
 	await fetchPage(subsequent.dependencies, options({ cursor: 'next' }))
 	assert.equal(subsequent.artistBrowseCalls.length, 0)
@@ -480,7 +480,7 @@ test('artist fallback is skipped for subsequent pages and empty following lists'
 	assert.equal(empty.artistBrowseCalls.length, 0)
 })
 
-test('cancellation while optional artist pages settle aborts instead of returning partial results', async () => {
+void test('cancellation while optional artist pages settle aborts instead of returning partial results', async () => {
 	const controller = new AbortController()
 	let completeArtist
 	const api = engine(new Map([[null, page()]]))
@@ -503,7 +503,7 @@ test('cancellation while optional artist pages settle aborts instead of returnin
 	await assert.rejects(pending, { name: 'AbortError' })
 })
 
-test('primary feed failures and cancellation propagate, optional release success cannot hide them', async () => {
+void test('primary feed failures and cancellation propagate, optional release success cannot hide them', async () => {
 	const failure = new Error('subscriptions unavailable')
 	await assert.rejects(
 		fetchPage(
@@ -528,7 +528,7 @@ test('primary feed failures and cancellation propagate, optional release success
 	assert.equal(api.calls.length, 0)
 })
 
-test('artist matching prefers exact channel identity and never matches partial names', async () => {
+void test('artist matching prefers exact channel identity and never matches partial names', async () => {
 	const list = artists()
 	list.artists.unshift({ ...followedArtist, browseId: 'UCother', title: 'Eve' })
 	list.ids.add('UCother')
@@ -556,7 +556,7 @@ test('artist matching prefers exact channel identity and never matches partial n
 	assert.equal(result.items[0].authorId, 'UCdeco')
 })
 
-test('single-artist mode directly browses artist releases/videos and preserves pagination', async () => {
+void test('single-artist mode directly browses artist releases/videos and preserves pagination', async () => {
 	const album = {
 		kind: 'album',
 		browseId: 'MPREalbum',
@@ -662,7 +662,7 @@ function bilibili(
 	}
 }
 
-test('Bilibili mapping preserves interactions, timestamp, content and playable unified track', () => {
+void test('Bilibili mapping preserves interactions, timestamp, content and playable unified track', () => {
 	const raw = bilibili('【洛天依原创】新曲')
 	const result = mapBilibiliDynamicEntry(raw)
 	assert.equal(result.rawBilibili, raw)
@@ -676,7 +676,7 @@ test('Bilibili mapping preserves interactions, timestamp, content and playable u
 	assert(result.badges.includes('中V'))
 })
 
-test('Bilibili filters non-video, explicit noise and long non-album videos; switch restores them', () => {
+void test('Bilibili filters non-video, explicit noise and long non-album videos; switch restores them', () => {
 	for (const title of [
 		'直播回放',
 		'雑談',
@@ -711,7 +711,7 @@ test('Bilibili filters non-video, explicit noise and long non-album videos; swit
 	)
 })
 
-test('ordinary Chinese/Japanese and unfamiliar music uploads survive without tid or classifier keywords', () => {
+void test('ordinary Chinese/Japanese and unfamiliar music uploads survive without tid or classifier keywords', () => {
 	for (const title of [
 		'【洛天依原创】权御天下',
 		'【初音ミク】ラビットホール',
@@ -728,7 +728,7 @@ test('ordinary Chinese/Japanese and unfamiliar music uploads survive without tid
 		assert(mapBilibiliDynamicEntry(bilibili(title, '1:00:00')), title)
 })
 
-test('forwarded video keeps original playable track and forwarding author and timestamp', () => {
+void test('forwarded video keeps original playable track and forwarding author and timestamp', () => {
 	const raw = bilibili('转发')
 	delete raw.modules.module_dynamic.major
 	raw.orig = bilibili('初音ミク 新曲')
@@ -740,7 +740,7 @@ test('forwarded video keeps original playable track and forwarding author and ti
 	assert.equal(entry.publishedAtMs, raw.modules.module_author.pub_ts * 1000)
 })
 
-test('timeline merges descending across sources, deduplicates ids, preserves stable ties and leaves inputs untouched', () => {
+void test('timeline merges descending across sources, deduplicates ids, preserves stable ties and leaves inputs untouched', () => {
 	const b1 = mapBilibiliDynamicEntry(bilibili())
 	const b2 = { ...b1, id: 'b2', publishedAtMs: now - 5 * HOUR }
 
@@ -760,7 +760,7 @@ test('timeline merges descending across sources, deduplicates ids, preserves sta
 	assert.equal(mergeDynamicFeeds([], []).length, 0)
 })
 
-test('undated releases have stable recent weight and leave room for latest Bilibili posts', async () => {
+void test('undated releases have stable recent weight and leave room for latest Bilibili posts', async () => {
 	const releases = page(
 		songs('release', 12).map((item) => ({
 			...item,
@@ -788,7 +788,7 @@ test('undated releases have stable recent weight and leave room for latest Bilib
 	assert.equal(mergeDynamicFeeds([bili], first.items)[0].id, bili.id)
 })
 
-test('following selector interleaves unique creators and handles exhausted sources', () => {
+void test('following selector interleaves unique creators and handles exhausted sources', () => {
 	const b = [1, 2, 3].map((id) => ({
 		...creator,
 		key: `bilibili::${id}`,
@@ -804,7 +804,7 @@ test('following selector interleaves unique creators and handles exhausted sourc
 	assert.equal(interleaveFollowedCreators([], y).length, 2)
 })
 
-test('tabs activate exactly one platform and discard cross-source creator filters', () => {
+void test('tabs activate exactly one platform and discard cross-source creator filters', () => {
 	for (const bConnected of [false, true])
 		for (const youtube of [false, true]) {
 			for (const source of ['bilibili', 'youtube']) {
@@ -866,7 +866,7 @@ test('tabs activate exactly one platform and discard cross-source creator filter
 	assert.equal(ios.bEnabled, true)
 })
 
-test('cross-page cursor protection includes automatically consumed intermediate pages', async () => {
+void test('cross-page cursor protection includes automatically consumed intermediate pages', async () => {
 	const api = engine(
 		new Map([
 			[null, page([], 'p2')],
@@ -882,7 +882,7 @@ test('cross-page cursor protection includes automatically consumed intermediate 
 	assert.equal(getNextDynamicCursor(second, [first, second]), undefined)
 })
 
-test('single-release collections use single action text and artist-only recommendations are excluded', async () => {
+void test('single-release collections use single action text and artist-only recommendations are excluded', async () => {
 	const single = {
 		kind: 'album',
 		browseId: 'MPREsingle',
@@ -908,7 +908,7 @@ test('single-release collections use single action text and artist-only recommen
 	)
 })
 
-test('feed hook enables and refreshes only the selected source, including following queries', async () => {
+void test('feed hook enables and refreshes only the selected source, including following queries', async () => {
 	const { tsModuleLoader } = await import('../../../test/loadTsModule.mjs')
 
 	for (const tab of ['bilibili', 'youtube']) {
@@ -929,7 +929,7 @@ test('feed hook enables and refreshes only the selected source, including follow
 			react: { useMemo: (fn) => fn() },
 			'react-native': { Platform: { OS: 'android' } },
 			'@tanstack/react-query': {
-				useQueryClient: () => ({ getQueryData: () => undefined }),
+				useQueryClient: () => ({ invalidateQueries: async () => {} }),
 			},
 			'@/features/youtube/api': { youtubeCloudKey: ['youtube', 'cloud'] },
 			'@/features/youtube/YouTubeAccountDialog': {
@@ -990,4 +990,134 @@ test('feed hook enables and refreshes only the selected source, including follow
 			).sort((a, b) => a.localeCompare(b)),
 		)
 	}
+})
+
+void test('cold feed and releases start before subscribed-artist pagination settles', async () => {
+	const calls = []
+	let resolveArtists
+
+	const list = new Promise((resolve) => {
+		resolveArtists = resolve
+	})
+
+	const pending = fetchPage(
+		{
+			subscribedArtists: () => {
+				calls.push('artists')
+
+				return list
+			},
+			browse: async (id) => {
+				calls.push(id)
+
+				return page(songs('feed', 10))
+			},
+			newReleases: async () => {
+				calls.push('releases')
+
+				return page([song('release')])
+			},
+		},
+		options(),
+	)
+
+	await new Promise((resolve) => setImmediate(resolve))
+	assert.deepEqual(calls, ['artists', 'FEsubscriptions', 'releases'])
+	resolveArtists(artists())
+	assert.equal((await pending).items.length, 11)
+})
+
+void test('cold feed failure and artist lookup failure are both observed without unhandled rejections', async () => {
+	const lookupError = new Error('artist lookup failed')
+
+	const failure = fetchPage(
+		{
+			subscribedArtists: async () => {
+				throw lookupError
+			},
+			browse: async () => {
+				throw new Error('feed failed')
+			},
+			newReleases: async () => page(),
+		},
+		options(),
+	)
+
+	await assert.rejects(failure, (error) => error === lookupError)
+})
+
+void test('cold feed shares the artist query in flight while starting independent requests', async () => {
+	const { tsModuleLoader } = await import('../../../test/loadTsModule.mjs')
+	const { QueryClient } = require('@tanstack/react-query')
+	const client = new QueryClient()
+	const calls = []
+	let completeArtists
+
+	const list = new Promise((resolve) => {
+		completeArtists = resolve
+	})
+
+	let feedQuery
+
+	const loadHook = tsModuleLoader({
+		react: { useMemo: (fn) => fn() },
+		'react-native': { Platform: { OS: 'android' } },
+		'@tanstack/react-query': { useQueryClient: () => client },
+		'@/features/youtube/api': {
+			youtubeCloudKey: ['youtube', 'cloud'],
+			getSubscribedArtistList: () => {
+				calls.push('artists')
+
+				return list
+			},
+			browseYouTubeMusic: async (id) => {
+				calls.push(id)
+
+				return page(songs('feed', 10))
+			},
+			getYouTubeNewReleases: async () => {
+				calls.push('releases')
+
+				return page()
+			},
+		},
+		'@/features/youtube/YouTubeAccountDialog': {
+			useYouTubeAccount: () => ({ data: { revision: 'account' } }),
+		},
+		'@/hooks/queries/bilibili/dynamic': {
+			useBilibiliDynamicFeed: () => ({}),
+			useBilibiliFollowings: () => ({}),
+		},
+		'@/hooks/queries/bilibili/user': {
+			usePersonalInformation: () => ({}),
+		},
+		'@/hooks/stores/useAppStore': () => false,
+		'@/hooks/utils/useTracedQuery': {
+			useTracedQuery: (config) => {
+				void client.fetchQuery(config)
+
+				return { isSuccess: false, isPending: true }
+			},
+			useTracedInfiniteQuery: (config) => {
+				feedQuery = config
+
+				return { isPending: true }
+			},
+		},
+	})
+
+	const { useVVUnifiedDynamicFeed } = loadHook('features/vv/dynamicFeed.ts')
+	useVVUnifiedDynamicFeed('youtube', undefined, true)
+	assert.equal(feedQuery.enabled, true)
+
+	const pending = feedQuery.queryFn({
+		pageParam: null,
+		signal: new AbortController().signal,
+	})
+
+	await new Promise((resolve) => setImmediate(resolve))
+	assert.deepEqual(calls, ['artists', 'FEsubscriptions', 'releases'])
+	completeArtists(artists())
+	assert.equal((await pending).items.length, 10)
+	client.clear()
 })

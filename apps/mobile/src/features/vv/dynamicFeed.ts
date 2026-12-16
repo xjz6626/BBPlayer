@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { Platform } from 'react-native'
 
@@ -50,21 +50,30 @@ export {
 
 export function fetchYouTubeDynamicPage(
 	options: YouTubeDynamicOptions,
-	subscribedArtists?: SubscribedArtistList,
+	loadSubscribedArtists?: () => Promise<SubscribedArtistList>,
 ) {
 	return fetchYouTubeDynamicPageWith(
 		{
 			browse: browseYouTubeMusic,
 			newReleases: () => getYouTubeNewReleases(null),
-			subscribedArtists: () =>
-				subscribedArtists
-					? Promise.resolve(subscribedArtists)
-					: getSubscribedArtistList(
-							options.signal ?? new AbortController().signal,
-						),
+			subscribedArtists:
+				loadSubscribedArtists ??
+				(() =>
+					getSubscribedArtistList(
+						options.signal ?? new AbortController().signal,
+					)),
 		},
 		options,
 	)
+}
+
+function getSubscribedArtistQueryOptions(queryKey: QueryKey) {
+	return {
+		queryKey,
+		queryFn: ({ signal }: { signal: AbortSignal }) =>
+			getSubscribedArtistList(signal),
+		staleTime: 5 * 60 * 1000,
+	}
 }
 
 export function useVVUnifiedDynamicFeed(
@@ -104,12 +113,12 @@ export function useVVUnifiedDynamicFeed(
 		account?.revision ?? 'guest',
 	]
 
+	const artistQueryOptions = getSubscribedArtistQueryOptions(artistKey)
+
 	const artists = useTracedQuery({
+		...artistQueryOptions,
 		span: { name: 'vv.dynamic.followed_artists' },
-		queryKey: artistKey,
-		queryFn: ({ signal }) => getSubscribedArtistList(signal),
 		enabled: yEnabled,
-		staleTime: 5 * 60 * 1000,
 	})
 
 	const youtube = useTracedInfiniteQuery({
@@ -130,12 +139,13 @@ export function useVVUnifiedDynamicFeed(
 					filterNoise,
 					signal,
 				},
-				queryClient.getQueryData<SubscribedArtistList>(artistKey),
+				() =>
+					queryClient.fetchQuery(getSubscribedArtistQueryOptions(artistKey)),
 			),
 		// SAFETY: null starts the first page; all subsequent cursors are strings.
 		initialPageParam: null as string | null,
 		getNextPageParam: getNextDynamicCursor,
-		enabled: yEnabled && (creator?.source === 'youtube' || artists.isSuccess),
+		enabled: yEnabled,
 		staleTime: 60 * 1000,
 		retry: 1,
 	})
@@ -189,9 +199,12 @@ export function useVVUnifiedDynamicFeed(
 	}, [bEnabled, yEnabled, bili.data, youtube.data, filterNoise])
 
 	const refreshYouTube = async () => {
-		await artists.refetch()
-
-		if (yEnabled) await youtube.refetch()
+		await queryClient.invalidateQueries({
+			queryKey: artistKey,
+			exact: true,
+			refetchType: 'none',
+		})
+		await Promise.all([artists.refetch(), youtube.refetch()])
 	}
 
 	const refetch = () =>

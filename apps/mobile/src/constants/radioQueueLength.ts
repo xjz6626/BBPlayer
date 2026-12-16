@@ -2,6 +2,8 @@ export const DEFAULT_RADIO_QUEUE_LENGTH = 20
 
 export const RADIO_QUEUE_LENGTH_OPTIONS = [10, 20, 30, 40, 50] as const
 
+export const DESKTOP_BACKUP_QUEUE_LENGTHS = [15, 25, 40, 60] as const
+
 export const DEFAULT_TRACK_RADIO_QUEUE_LENGTH = 5
 
 export const TRACK_RADIO_QUEUE_LENGTH_OPTIONS = [
@@ -12,6 +14,7 @@ export const TRACK_RADIO_QUEUE_LENGTH_OPTIONS = [
 export function normalizeRadioQueueLength(value: unknown): number {
 	return (
 		RADIO_QUEUE_LENGTH_OPTIONS.find((option) => option === value) ??
+		DESKTOP_BACKUP_QUEUE_LENGTHS.find((option) => option === value) ??
 		DEFAULT_RADIO_QUEUE_LENGTH
 	)
 }

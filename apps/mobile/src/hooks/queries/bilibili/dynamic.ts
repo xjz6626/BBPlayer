@@ -1,3 +1,7 @@
+import {
+	getBilibiliRelationAccount,
+	useBilibiliRelationAccount,
+} from '@/hooks/queries/bilibili/relations'
 import useAppStore from '@/hooks/stores/useAppStore'
 import {
 	useTracedInfiniteQuery,
@@ -12,19 +16,27 @@ const UPDATE_INTERVAL = 5 * 60 * 1000
 
 export const dynamicFeedQueryKeys = {
 	all: ['bilibili', 'dynamicFeed'] as const,
-	feed: (hostMid?: number) =>
-		[...dynamicFeedQueryKeys.all, 'feed', hostMid ?? 'all'] as const,
-	followings: (mid: number) =>
-		[...dynamicFeedQueryKeys.all, 'followings', mid] as const,
-	update: () => [...dynamicFeedQueryKeys.all, 'update'] as const,
+	account: (account: string | null) =>
+		[...dynamicFeedQueryKeys.all, account] as const,
+	feed: (account: string | null, hostMid?: number) =>
+		[
+			...dynamicFeedQueryKeys.account(account),
+			'feed',
+			hostMid ?? 'all',
+		] as const,
+	followings: (account: string | null, mid: number) =>
+		[...dynamicFeedQueryKeys.account(account), 'followings', mid] as const,
+	update: (account: string | null) =>
+		[...dynamicFeedQueryKeys.account(account), 'update'] as const,
 }
 
 export const useBilibiliDynamicFeed = (hostMid?: number, enabled = true) => {
+	const account = useBilibiliRelationAccount()
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
 	return useTracedInfiniteQuery({
 		span: { name: 'bilibili.dynamic.feed' },
-		queryKey: dynamicFeedQueryKeys.feed(hostMid),
+		queryKey: dynamicFeedQueryKeys.feed(account, hostMid),
 		queryFn: ({ pageParam, signal }) =>
 			returnOrThrowAsync(
 				bilibiliApi.getDynamicFeed({
@@ -44,11 +56,12 @@ export const useBilibiliDynamicFeed = (hostMid?: number, enabled = true) => {
 }
 
 export const useBilibiliFollowings = (mid?: number) => {
+	const account = useBilibiliRelationAccount()
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
 	return useTracedInfiniteQuery({
 		span: { name: 'bilibili.dynamic.followings' },
-		queryKey: dynamicFeedQueryKeys.followings(mid ?? 0),
+		queryKey: dynamicFeedQueryKeys.followings(account, mid ?? 0),
 		queryFn: ({ pageParam, signal }) =>
 			returnOrThrowAsync(
 				bilibiliApi.getFollowingUsers({
@@ -72,11 +85,12 @@ export const useBilibiliFollowings = (mid?: number) => {
 }
 
 export const useBilibiliDynamicFeedUpdate = () => {
+	const account = useBilibiliRelationAccount()
 	const hasCookie = useAppStore((state) => state.hasBilibiliCookie())
 
 	return useTracedQuery({
 		span: { name: 'bilibili.dynamic.update' },
-		queryKey: dynamicFeedQueryKeys.update(),
+		queryKey: dynamicFeedQueryKeys.update(account),
 		queryFn: async ({ signal }) => {
 			const result = await bilibiliApi.getDynamicFeedUpdate({ signal })
 
@@ -90,8 +104,12 @@ export const useBilibiliDynamicFeedUpdate = () => {
 }
 
 export const dismissBilibiliDynamicFeedUpdate = () => {
+	const account = getBilibiliRelationAccount(
+		useAppStore.getState().bilibiliCookie,
+	)
+
 	queryClient.setQueryData<BilibiliDynamicFeedUpdate>(
-		dynamicFeedQueryKeys.update(),
+		dynamicFeedQueryKeys.update(account),
 		(previous) => ({ ...previous, update_num: 0 }),
 	)
 }

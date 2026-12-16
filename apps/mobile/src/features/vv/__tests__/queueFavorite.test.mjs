@@ -34,7 +34,14 @@ const playlist = (title, overrides = {}) => ({
 })
 
 function dependencies(overrides = {}) {
-	const calls = { loads: [], lists: 0, created: [], added: [], liked: [] }
+	const calls = {
+		loads: [],
+		lists: 0,
+		membership: [],
+		created: [],
+		added: [],
+		liked: [],
+	}
 
 	return {
 		calls,
@@ -51,6 +58,11 @@ function dependencies(overrides = {}) {
 				calls.lists++
 
 				return []
+			},
+			getYouTubePlaylistVideoIds: async (browseId) => {
+				calls.membership.push(browseId)
+
+				return new Set()
 			},
 			createYouTubePlaylist: async (options) => {
 				calls.created.push(options)
@@ -70,7 +82,7 @@ function dependencies(overrides = {}) {
 	}
 }
 
-test('scene buckets prioritize both Vocaloid languages and accept editable normalized anime/anmie titles only', () => {
+void test('scene buckets prioritize both Vocaloid languages and accept editable normalized anime/anmie titles only', () => {
 	assert.deepEqual(
 		['cn_vocaloid', 'jp_vocaloid', 'anime', 'other'].map(bucket),
 		['vocaloid', 'vocaloid', 'anime', 'liked'],
@@ -89,7 +101,7 @@ test('scene buckets prioritize both Vocaloid languages and accept editable norma
 	assert.equal(find([playlist('anime', { owned: false })], 'anime'), undefined)
 })
 
-test('all requested anime, utaite, CV and soundtrack cues classify as anime while singers retain precedence', () => {
+void test('all requested anime, utaite, CV and soundtrack cues classify as anime while singers retain precedence', () => {
 	for (const cue of [
 		'CV. Name',
 		'声優',
@@ -131,7 +143,7 @@ test('all requested anime, utaite, CV and soundtrack cues classify as anime whil
 	assert.equal(classifyVocalContent({ title: 'Shadow song' }).scene, 'other')
 })
 
-test('deduplicates IDs, enriches metadata before classifying and creates each missing private playlist exactly once', async () => {
+void test('deduplicates IDs, enriches metadata before classifying and creates each missing private playlist exactly once', async () => {
 	const tracks = [
 		song(1),
 		song(2),
@@ -162,6 +174,7 @@ test('deduplicates IDs, enriches metadata before classifying and creates each mi
 		createdPlaylists: ['vocaloid', 'anime'],
 	})
 	assert.equal(calls.lists, 1)
+	assert.deepEqual(calls.membership, ['VLLM'])
 	assert.equal(calls.loads.length, 5)
 	assert.deepEqual(plain(calls.created), [
 		{ title: 'vocaloid', privacyStatus: 'PRIVATE' },
@@ -170,7 +183,78 @@ test('deduplicates IDs, enriches metadata before classifying and creates each mi
 	assert.deepEqual(calls.liked, [[tracks[4].videoId, true]])
 })
 
-test('existing playlists are reused and picker membership never incorrectly marks other songs as duplicates', async () => {
+void test('only writes songs missing from their target and counts saved songs as duplicates', async () => {
+	const vocaloid = playlist('vocaloid')
+	const anime = playlist('anime')
+
+	const tracks = [
+		song(1),
+		song(2, 'Miku'),
+		song(3, 'Anime'),
+		song(4),
+		song(5, 'KAFU'),
+		song(6, 'Anime OP'),
+	]
+
+	const { deps, calls } = dependencies({
+		getEditableYouTubePlaylists: async () => [vocaloid, anime],
+	})
+
+	const saved = new Map([
+		['VLLM', [tracks[0].videoId, tracks[4].videoId]],
+		[vocaloid.browseId, [tracks[1].videoId, tracks[5].videoId]],
+		[anime.browseId, [tracks[2].videoId, tracks[3].videoId]],
+	])
+
+	deps.getYouTubePlaylistVideoIds = async (browseId) => {
+		calls.membership.push(browseId)
+
+		return new Set(saved.get(browseId))
+	}
+
+	assert.deepEqual(plain(await favorite(tracks, deps)), {
+		vocaloidAdded: 1,
+		animeAdded: 1,
+		likedAdded: 1,
+		duplicateCount: 3,
+		failedCount: 0,
+		failureReasons: [],
+		createdPlaylists: [],
+	})
+	assert.deepEqual(calls.membership, [
+		'VLLM',
+		vocaloid.browseId,
+		anime.browseId,
+	])
+	assert.deepEqual(calls.liked, [[tracks[3].videoId, true]])
+	assert.deepEqual(calls.added, [
+		[tracks[4].videoId, 'vocaloid'],
+		[tracks[5].videoId, 'anime'],
+	])
+})
+
+void test('membership failures prevent writes to the affected target', async () => {
+	const liked = song(1)
+
+	const { deps, calls } = dependencies({
+		getYouTubePlaylistVideoIds: async () => {
+			throw new Error('membership unavailable')
+		},
+		getEditableYouTubePlaylists: async () => [playlist('vocaloid')],
+	})
+
+	const result = await favorite(
+		[liked, song(2, 'Miku'), song(3, 'Anime')],
+		deps,
+	)
+
+	assert.equal(result.failedCount, 2)
+	assert.equal(result.animeAdded, 1)
+	assert.deepEqual(calls.liked, [])
+	assert.deepEqual(calls.added, [[song(3).videoId, 'anime']])
+})
+
+void test('existing playlists are reused and picker membership never incorrectly marks other songs as duplicates', async () => {
 	const { deps, calls } = dependencies({
 		getEditableYouTubePlaylists: async () => [
 			playlist(' VOCALOID ', { containsSelectedVideos: 'ALL' }),
@@ -196,7 +280,7 @@ test('existing playlists are reused and picker membership never incorrectly mark
 	assert.equal(calls.created.length, 0)
 })
 
-test('liked-only queues do not fetch playlists, tag failures use title and individual mutation failures do not abort', async () => {
+void test('liked-only queues do not fetch playlists, tag failures use title and individual mutation failures do not abort', async () => {
 	const { deps, calls } = dependencies({
 		youtubeTagCache: {
 			load: async () => {
@@ -217,7 +301,7 @@ test('liked-only queues do not fetch playlists, tag failures use title and indiv
 	assert.equal(calls.lists, 0)
 })
 
-test('failed playlist lookup or creation is retried for subsequent tracks', async () => {
+void test('failed playlist lookup or creation is retried for subsequent tracks', async () => {
 	for (const listFailure of [true, false]) {
 		let lists = 0
 		let creates = 0
@@ -255,7 +339,7 @@ test('failed playlist lookup or creation is retried for subsequent tracks', asyn
 	}
 })
 
-test('logs each failed track and keeps the first three distinct failure reasons', async () => {
+void test('logs each failed track and keeps the first three distinct failure reasons', async () => {
 	const firstWarning = warnings.length
 	const tracks = [song(1), song(2), song(3), song(4), song(5)]
 
@@ -301,7 +385,7 @@ test('logs each failed track and keeps the first three distinct failure reasons'
 	)
 })
 
-test('retries a transient like or playlist write once', async () => {
+void test('retries a transient like or playlist write once', async () => {
 	let likes = 0
 	let adds = 0
 
@@ -333,7 +417,27 @@ test('retries a transient like or playlist write once', async () => {
 	])
 })
 
-test('empty input and invalid IDs cannot perform mutations', async () => {
+void test('checks VLLM again before retrying a like with an unconfirmed response', async () => {
+	const track = song(1)
+	let likes = 0
+
+	const { deps } = dependencies({
+		getYouTubePlaylistVideoIds: async () =>
+			new Set(likes ? [track.videoId] : []),
+		likeYouTubeSong: async () => {
+			likes++
+			throw new Error('Network request failed')
+		},
+	})
+
+	const result = await favorite([track], deps)
+	assert.equal(likes, 1)
+	assert.equal(result.duplicateCount, 1)
+	assert.equal(result.likedAdded, 0)
+	assert.equal(result.failedCount, 0)
+})
+
+void test('empty input and invalid IDs cannot perform mutations', async () => {
 	const { deps, calls } = dependencies()
 	assert.equal((await favorite([], deps)).failedCount, 0)
 	assert.equal(

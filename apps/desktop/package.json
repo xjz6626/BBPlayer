@@ -1,0 +1,41 @@
+{
+	"name": "@bbplayer/desktop",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "dist/main/index.cjs",
+	"scripts": {
+		"build": "node scripts/build-electron.mjs && vite build",
+		"build:electron": "node scripts/build-electron.mjs",
+		"build:renderer": "vite build",
+		"dev": "vite",
+		"package:linux": "node scripts/package-linux-portable.mjs",
+		"package:win": "node scripts/package-win-portable.mjs",
+		"start:linux": "node scripts/start-linux.mjs",
+		"test": "node --test tests/*.test.mjs"
+	},
+	"dependencies": {
+		"@bbplayer/splash": "workspace:*",
+		"@bbplayer/vv-core": "workspace:*",
+		"@tanstack/react-query": "~5.103.3",
+		"lucide-react": "^1.39.0",
+		"react": "19.3.0",
+		"react-dom": "19.3.0",
+		"youtubei.js": "^18.3.0",
+		"zustand": "~5.0.16"
+	},
+	"devDependencies": {
+		"@electron/asar": "^4.3.4",
+		"@electron/get": "^5.1.0",
+		"@types/node": "~25.9.9",
+		"@types/react": "19.3.0",
+		"@types/react-dom": "^19.3.0",
+		"@vitejs/plugin-react": "^5.2.0",
+		"electron": "35.7.5",
+		"esbuild": "^0.28.2",
+		"pe-library": "^2.0.3",
+		"png-to-ico": "^3.0.2",
+		"resedit": "^3.1.1",
+		"vite": "^7.3.3"
+	}
+}

@@ -1,0 +1,25 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"composite": true,
+		"strict": true,
+		"isolatedModules": true,
+		"skipLibCheck": true,
+		"jsx": "react-jsx",
+		"rootDir": ".",
+		"outDir": "./dist/types",
+		"paths": {
+			"@/*": ["./src/renderer/*"],
+			"@shared/*": ["./src/shared/*"]
+		},
+		"types": ["node"]
+	},
+	"include": ["src/**/*", "vite.config.ts"],
+	"references": [
+		{ "path": "../../packages/vv-core/tsconfig.json" },
+		{ "path": "../../packages/splash/tsconfig.json" }
+	]
+}

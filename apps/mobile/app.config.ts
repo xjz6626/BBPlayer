@@ -316,7 +316,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 			updateServerUrl: UPDATE_SERVER_URL,
 			updateChannel: UPDATE_CHANNEL,
 			updateReleaseTag: 'nightly',
-			updateRepository: 'xjz6626/BBPlayer',
+			updateRepository: 'xjz6626/VVPlayer',
 		},
 		owner: 'roitium',
 		ios: {

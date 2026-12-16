@@ -6,7 +6,7 @@ import {
 	normalizeDirectory,
 } from '@/lib/backup/webdav'
 
-const BACKUP_FILE_PATTERN = /^backup-.+\.bbplayer$/
+const BACKUP_FILE_PATTERN = /^backup-.+\.(vvplayer|bbplayer)$/
 
 export interface WebDavBackupConfig {
 	baseUrl: string

@@ -10,6 +10,7 @@ import {
 export const YOUTUBE_TAG_TTL = 30 * 24 * 60 * 60 * 1000
 export const YOUTUBE_EMPTY_TAG_TTL = 15 * 60 * 1000
 export const YOUTUBE_TAG_CACHE_LIMIT = 500
+export const YOUTUBE_TAG_PERSIST_DELAY = 250
 const MAX_QUEUED_JOBS = 24
 
 const isEmpty = (tags: YouTubePlayerTags) =>
@@ -35,9 +36,9 @@ export function createYouTubeTagCache(dependencies: TagCacheDependencies) {
 	const pending = new Map<string, Promise<YouTubePlayerTags | undefined>>()
 	const failedUntil = new Map<string, number>()
 	const queue: { run: () => Promise<void>; drop: () => void }[] = []
-	const listeners = new Set<() => void>()
+	const listeners = new Map<string, Set<() => void>>()
 	let active = 0
-	let version = 0
+	let persistTimer: ReturnType<typeof setTimeout> | undefined
 
 	try {
 		const parsed: unknown = JSON.parse(dependencies.read() ?? '[]')
@@ -72,15 +73,45 @@ export function createYouTubeTagCache(dependencies: TagCacheDependencies) {
 		// Corrupt or old caches are disposable; never delay rendering or playback.
 	}
 
+	function notify(id: string) {
+		for (const listener of listeners.get(id) ?? []) listener()
+	}
+
 	function trim() {
 		while (entries.size > YOUTUBE_TAG_CACHE_LIMIT) {
 			const first = entries.keys().next().value
 
-			if (first) entries.delete(first)
+			if (first) {
+				entries.delete(first)
+				notify(first)
+			}
 		}
 	}
 
 	trim()
+
+	function schedulePersist() {
+		if (persistTimer !== undefined) return
+		// Batch completions off the fetch/render path, with a bounded delay even
+		// while a long list keeps filling the cache.
+		persistTimer = setTimeout(() => {
+			persistTimer = undefined
+
+			try {
+				dependencies.write(
+					JSON.stringify(
+						[...entries.values()].filter(
+							(entry) =>
+								!isEmpty(entry.tags) &&
+								now() - entry.updatedAt < YOUTUBE_TAG_TTL,
+						),
+					),
+				)
+			} catch {
+				/* Storage failures do not discard usable in-memory metadata. */
+			}
+		}, YOUTUBE_TAG_PERSIST_DELAY)
+	}
 
 	function get(id: string) {
 		const entry = entries.get(id)
@@ -139,22 +170,8 @@ export function createYouTubeTagCache(dependencies: TagCacheDependencies) {
 						entries.set(id, { id, updatedAt: now(), tags })
 						trim()
 
-						try {
-							if (!isEmpty(tags))
-								dependencies.write(
-									JSON.stringify(
-										[...entries.values()].flatMap((entry) =>
-											isEmpty(entry.tags) ? [] : [entry],
-										),
-									),
-								)
-						} catch {
-							/* Storage failures do not discard usable in-memory metadata. */
-						}
-
-						version++
-
-						for (const listener of listeners) listener()
+						schedulePersist()
+						notify(id)
 						resolve(tags)
 					} catch {
 						failedUntil.set(id, now() + 5 * 60 * 1000)
@@ -178,12 +195,21 @@ export function createYouTubeTagCache(dependencies: TagCacheDependencies) {
 	return {
 		get,
 		load,
-		snapshot: () => version,
-		subscribe: (listener: () => void) => {
-			listeners.add(listener)
+		snapshot: get,
+		subscribe: (id: string, listener: () => void) => {
+			let subscribers = listeners.get(id)
+
+			if (!subscribers) {
+				subscribers = new Set()
+				listeners.set(id, subscribers)
+			}
+
+			subscribers.add(listener)
 
 			return () => {
-				listeners.delete(listener)
+				subscribers.delete(listener)
+
+				if (subscribers.size === 0) listeners.delete(id)
 			}
 		},
 	}

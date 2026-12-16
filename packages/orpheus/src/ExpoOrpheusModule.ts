@@ -324,6 +324,7 @@ declare class NativeOrpheusModule extends NativeModule<OrpheusEvents> {
 		continuation: string | null,
 	): Promise<string>
 	getYouTubeMusicAccountJson(): Promise<string>
+	exportYouTubeMusicSessionJson(): Promise<string | null>
 	loginYouTubeMusic(): Promise<boolean>
 	refreshYouTubeMusicSession(): Promise<boolean>
 	importYouTubeMusicSessionJson(input: string): Promise<void>
@@ -672,6 +673,7 @@ type PublicOrpheusModule = Omit<
 		query: string,
 		continuation?: string | null,
 	): Promise<YouTubeMusicPage>
+	exportYouTubeSession(): Promise<string | null>
 }
 
 /**
@@ -690,6 +692,12 @@ Orpheus.searchYouTubeMusic = async (query, continuation = null) => {
 
 	// SAFETY: Kotlin serializes YouTubeSearchPage with the same fields as YouTubeMusicPage.
 	return JSON.parse(page) as YouTubeMusicPage
+}
+
+Orpheus.exportYouTubeSession = async () => {
+	if (Platform.OS !== 'android') return null
+
+	return NativeModuleInstance.exportYouTubeMusicSessionJson()
 }
 
 Orpheus.setLyrics = async (

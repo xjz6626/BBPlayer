@@ -13,6 +13,7 @@ type QueueRow = typeof schema.playlistSyncQueue.$inferSelect
 
 type TrackMeta = {
 	trackId: number
+	source: typeof schema.tracks.$inferSelect.source
 	uniqueKey: string
 	title: string
 	artistName?: string | null
@@ -219,22 +220,9 @@ class PlaylistSyncWorker {
 				throw new Error(`API ${resp.status}` + (JSON.stringify(body) ?? ''))
 			}
 
-			const data = (await resp.json()) as { applied_at?: number }
-			await db.transaction(async (tx) => {
-				if (validRowIds.size > 0) {
-					await tx
-						.update(schema.playlistSyncQueue)
-						.set({ status: 'done' })
-						.where(inArray(schema.playlistSyncQueue.id, [...validRowIds]))
-				}
-
-				if (typeof data.applied_at === 'number') {
-					await tx
-						.update(schema.playlists)
-						.set({ lastShareSyncAt: new Date(data.applied_at) })
-						.where(eq(schema.playlists.id, playlistId))
-				}
-			})
+			// lastShareSyncAt belongs to the download path. An upload response
+			// does not prove that earlier remote changes have been applied locally.
+			await this.markRows([...validRowIds], 'done')
 		} catch (error) {
 			logger.error(
 				'playlist.sync.tracks_push_failed',
@@ -305,21 +293,23 @@ class PlaylistSyncWorker {
 
 		for (const row of rows) {
 			const payload = this.parsePayload(row.payload)
-			let rowValid = true
 			const rowChanges: SyncChange[] = []
 
 			if (row.operation === 'add_tracks') {
 				const ids = (payload.trackIds as number[]) || []
 
-				if (ids.length === 0) rowValid = false
-
 				for (const tid of ids) {
 					const meta = metaMap.get(tid)
 
-					if (!meta || !meta.sortKey || !meta.bvid) {
-						rowValid = false
-						break
-					}
+					// The sharing API supports Bilibili only. Skip individual tracks
+					// so a mixed-source row still uploads its supported operations.
+					if (
+						!meta ||
+						meta.source !== 'bilibili' ||
+						!meta.sortKey ||
+						!meta.bvid
+					)
+						continue
 
 					rowChanges.push({
 						op: 'upsert',
@@ -340,15 +330,10 @@ class PlaylistSyncWorker {
 			} else if (row.operation === 'remove_tracks') {
 				const ids = (payload.removedTrackIds as number[]) || []
 
-				if (ids.length === 0) rowValid = false
-
 				for (const tid of ids) {
 					const meta = metaMap.get(tid)
 
-					if (!meta) {
-						rowValid = false
-						break
-					}
+					if (!meta || meta.source !== 'bilibili') continue
 
 					rowChanges.push({
 						op: 'remove',
@@ -360,9 +345,7 @@ class PlaylistSyncWorker {
 				const tid = payload.trackId as number
 				const meta = metaMap.get(tid)
 
-				if (!meta || !meta.sortKey) {
-					rowValid = false
-				} else {
+				if (meta?.source === 'bilibili' && meta.sortKey) {
 					rowChanges.push({
 						op: 'reorder',
 						track_unique_key: meta.uniqueKey,
@@ -372,7 +355,7 @@ class PlaylistSyncWorker {
 				}
 			}
 
-			if (rowValid && rowChanges.length > 0) {
+			if (rowChanges.length > 0) {
 				changes.push(...rowChanges)
 				validRowIds.add(row.id)
 			} else {
@@ -433,6 +416,7 @@ class PlaylistSyncWorker {
 		const metaRows = await db
 			.select({
 				trackId: schema.tracks.id,
+				source: schema.tracks.source,
 				uniqueKey: schema.tracks.uniqueKey,
 				title: schema.tracks.title,
 				artistName: schema.artists.name,
@@ -474,6 +458,7 @@ class PlaylistSyncWorker {
 		for (const row of metaRows) {
 			metaMap.set(row.trackId, {
 				trackId: row.trackId,
+				source: row.source,
 				uniqueKey: row.uniqueKey,
 				title: row.title,
 				artistName: row.artistName,

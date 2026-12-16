@@ -27,84 +27,89 @@ interface SyncState {
 type SyncStore = ReturnType<typeof createExternalPlaylistSyncStore>
 
 const createExternalPlaylistSyncStore = () => {
-	return createStore<SyncState>()(
-		persist(
-			(set, get) => ({
-				currentSessionKey: null,
-				sessions: {},
+	// MMKV hydrates synchronously before the transient UI store is created.
+	const sessionStore = createStore<Pick<SyncState, 'sessions'>>()(
+		persist(() => ({ sessions: {} }), {
+			name: 'external-playlist-sync-storage',
+			storage: createJSONStorage(() => zustandStorage),
+		}),
+	)
+
+	const store = createStore<SyncState>()((set, get) => ({
+		currentSessionKey: null,
+		sessions: sessionStore.getState().sessions,
+		results: {},
+		progress: 0,
+		syncing: false,
+		setSessionKey: (sessionKey, total) => {
+			const results = get().sessions[sessionKey]?.results ?? {}
+			set({
+				currentSessionKey: sessionKey,
+				results,
+				progress: getProgressFromResults(results, total),
+				syncing: false,
+			})
+		},
+		setSyncing: (syncing) => set({ syncing }),
+		setResult: (index, result) =>
+			set((state) => {
+				const results = { ...state.results, [index]: result }
+
+				return {
+					results,
+					sessions: state.currentSessionKey
+						? {
+								...state.sessions,
+								[state.currentSessionKey]: {
+									results,
+									updatedAt: Date.now(),
+								},
+							}
+						: state.sessions,
+				}
+			}),
+		setProgress: (current, total) =>
+			set({ progress: total > 0 ? current / total : 0 }),
+		reset: () =>
+			set((state) => ({
 				results: {},
 				progress: 0,
 				syncing: false,
-				setSessionKey: (sessionKey, total) => {
-					const results = get().sessions[sessionKey]?.results ?? {}
-					set({
-						currentSessionKey: sessionKey,
-						results,
-						progress: getProgressFromResults(results, total),
-						syncing: false,
-					})
-				},
-				setSyncing: (syncing) => set({ syncing }),
-				setResult: (index, result) =>
-					set((state) => {
-						const results = { ...state.results, [index]: result }
-
-						return {
-							results,
-							sessions: state.currentSessionKey
-								? {
-										...state.sessions,
-										[state.currentSessionKey]: {
-											results,
-											updatedAt: Date.now(),
-										},
-									}
-								: state.sessions,
+				sessions: state.currentSessionKey
+					? {
+							...state.sessions,
+							[state.currentSessionKey]: {
+								results: {},
+								updatedAt: Date.now(),
+							},
 						}
-					}),
-				setProgress: (current, total) =>
-					set({ progress: total > 0 ? current / total : 0 }),
-				reset: () =>
-					set((state) => ({
-						results: {},
-						progress: 0,
-						syncing: false,
-						sessions: state.currentSessionKey
-							? {
-									...state.sessions,
-									[state.currentSessionKey]: {
-										results: {},
-										updatedAt: Date.now(),
-									},
-								}
-							: state.sessions,
-					})),
-				clearSession: () =>
-					set((state) => {
-						if (!state.currentSessionKey) {
-							return { results: {}, progress: 0, syncing: false }
-						}
+					: state.sessions,
+			})),
+		clearSession: () =>
+			set((state) => {
+				if (!state.currentSessionKey) {
+					return { results: {}, progress: 0, syncing: false }
+				}
 
-						const sessions = { ...state.sessions }
-						delete sessions[state.currentSessionKey]
+				const sessions = { ...state.sessions }
+				delete sessions[state.currentSessionKey]
 
-						return {
-							sessions,
-							results: {},
-							progress: 0,
-							syncing: false,
-						}
-					}),
+				return {
+					sessions,
+					results: {},
+					progress: 0,
+					syncing: false,
+				}
 			}),
-			{
-				name: 'external-playlist-sync-storage',
-				storage: createJSONStorage(() => zustandStorage),
-				partialize: (state) => ({
-					sessions: state.sessions,
-				}),
-			},
-		),
-	)
+	}))
+
+	// Persist only session changes: progress updates never reach JSON serialization.
+	store.subscribe((state, previous) => {
+		if (state.sessions !== previous.sessions)
+			sessionStore.setState({ sessions: state.sessions })
+	})
+
+	return store
 }
 
 const getProgressFromResults = (

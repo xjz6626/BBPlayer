@@ -1,4 +1,9 @@
-import { userQueryKeys } from '@/hooks/queries/bilibili/user'
+import { invalidateBilibiliFollowingQueries } from '@/hooks/mutations/bilibili/relations'
+import {
+	getBilibiliRelationAccount,
+	relationQueryKeys,
+} from '@/hooks/queries/bilibili/relations'
+import useAppStore from '@/hooks/stores/useAppStore'
 import { useTracedMutation } from '@/hooks/utils/useTracedQuery'
 import { bilibiliApi } from '@/lib/api/bilibili/api'
 import type { BilibiliUserRelation } from '@/types/apis/bilibili'
@@ -14,7 +19,11 @@ export const useModifyUserRelation = () =>
 				bilibiliApi.modifyUserRelation({ mid, follow }).map(() => true),
 			),
 		onMutate: async ({ mid, follow }, context) => {
-			const queryKey = userQueryKeys.relation(mid)
+			const account = getBilibiliRelationAccount(
+				useAppStore.getState().bilibiliCookie,
+			)
+
+			const queryKey = relationQueryKeys.relation(account, mid)
 			await context.client.cancelQueries({ queryKey })
 
 			const previous =
@@ -22,19 +31,29 @@ export const useModifyUserRelation = () =>
 
 			context.client.setQueryData<BilibiliUserRelation>(queryKey, {
 				mid,
-				attribute: follow ? 2 : 0,
+				attribute: follow ? (previous?.attribute === 6 ? 6 : 2) : 0,
 			})
 
-			return { previous }
+			return { previous, account, queryKey }
 		},
 		onSuccess: (_data, { follow }) => {
 			toast.success(follow ? '关注成功' : '已取消关注')
 		},
-		onError: (error, { mid, follow }, onMutateResult, context) => {
-			context.client.setQueryData(
-				userQueryKeys.relation(mid),
-				onMutateResult?.previous,
-			)
+		onError: async (error, { follow }, onMutateResult, context) => {
+			if (onMutateResult) {
+				if (onMutateResult.previous) {
+					context.client.setQueryData(
+						onMutateResult.queryKey,
+						onMutateResult.previous,
+					)
+				} else {
+					await context.client.resetQueries({
+						queryKey: onMutateResult.queryKey,
+						exact: true,
+					})
+				}
+			}
+
 			toastAndLogError(
 				follow ? '关注失败' : '取消关注失败',
 				error,
@@ -42,8 +61,11 @@ export const useModifyUserRelation = () =>
 			)
 		},
 		onSettled: async (_data, _error, { mid }, _result, context) => {
-			await context.client.invalidateQueries({
-				queryKey: userQueryKeys.relation(mid),
-			})
+			if (_result)
+				await invalidateBilibiliFollowingQueries(
+					context.client,
+					_result.account,
+					mid,
+				)
 		},
 	})

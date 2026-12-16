@@ -30,6 +30,7 @@ export interface AppStorageSchema {
 	'skin-storage': string
 	boot_splash_preload: string
 	'weekly-vocal-rank-cache': string
+	'vv.radio.recentSeeds.v1': string
 	enable_startup_profiling: boolean
 	enable_shake_profiling: boolean
 	webdav_backup_url: string

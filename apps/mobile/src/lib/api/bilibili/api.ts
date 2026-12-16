@@ -865,10 +865,12 @@ export class BilibiliApi {
 	getFavoriteListContents({
 		favoriteId,
 		pn,
+		pageSize = 40,
 		signal,
 	}: {
 		favoriteId: number
 		pn: number
+		pageSize?: number
 		signal?: AbortSignal
 	}): ResultAsync<BilibiliFavoriteListContents, BilibiliApiError> {
 		return this.client.get<BilibiliFavoriteListContents>({
@@ -876,7 +878,7 @@ export class BilibiliApi {
 			params: {
 				media_id: favoriteId.toString(),
 				pn: pn.toString(),
-				ps: '40',
+				ps: pageSize.toString(),
 			},
 			signal,
 		})

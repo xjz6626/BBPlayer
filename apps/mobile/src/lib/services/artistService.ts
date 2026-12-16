@@ -66,22 +66,46 @@ export class ArtistService {
 		payload: CreateArtistPayload,
 	): ResultAsync<typeof schema.artists.$inferSelect, DatabaseError> {
 		return ResultAsync.fromPromise(
-			traceSpan(this.traceParent, dbSpan('INSERT', 'artists', 'artist'), () =>
-				this.db
-					.insert(schema.artists)
-					.values({
-						name: payload.name,
-						source: payload.source,
-						remoteId: payload.remoteId,
-						avatarUrl: payload.avatarUrl,
-						signature: payload.signature,
-					} satisfies CreateArtistPayload)
-					.returning(),
-			),
+			(async () => {
+				const [created] = await traceSpan(
+					this.traceParent,
+					dbSpan('INSERT', 'artists', 'artist'),
+					() =>
+						this.db
+							.insert(schema.artists)
+							.values({
+								name: payload.name,
+								source: payload.source,
+								remoteId: payload.remoteId,
+								avatarUrl: payload.avatarUrl,
+								signature: payload.signature,
+							} satisfies CreateArtistPayload)
+							.onConflictDoNothing()
+							.returning(),
+				)
+
+				if (created) return created
+
+				const existing = await traceSpan(
+					this.traceParent,
+					dbSpan('SELECT', 'artists', 'artist'),
+					() =>
+						this.db.query.artists.findFirst({
+							where: and(
+								eq(schema.artists.source, payload.source),
+								payload.source === 'local'
+									? eq(schema.artists.name, payload.name)
+									: eq(schema.artists.remoteId, payload.remoteId ?? ''),
+							),
+						}),
+				)
+
+				if (!existing) throw new DatabaseError('创建后未能查找到artist')
+
+				return existing
+			})(),
 			(e) => new DatabaseError('创建artist失败', { cause: e }),
-		).andThen((result) => {
-			return okAsync(result[0])
-		})
+		)
 	}
 
 	/**
@@ -123,24 +147,11 @@ export class ArtistService {
 					return existingArtist
 				}
 
-				// 如果不存在，则创建新的artist
-				const [newArtist] = await traceSpan(
-					this.traceParent,
-					dbSpan('INSERT', 'artists', 'artist'),
-					() =>
-						this.db
-							.insert(schema.artists)
-							.values({
-								name: payload.name,
-								source: payload.source,
-								remoteId: payload.remoteId,
-								avatarUrl: payload.avatarUrl,
-								signature: payload.signature,
-							} satisfies CreateArtistPayload)
-							.returning(),
-				)
+				const created = await this.createArtist(payload)
 
-				return newArtist
+				if (created.isErr()) throw created.error
+
+				return created.value
 			})(),
 			(e) =>
 				e instanceof ServiceError
